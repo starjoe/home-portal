@@ -221,3 +221,23 @@ func TestOPNsenseCreateListDeleteAndIsolation(t *testing.T) {
 		t.Fatalf("DeletePortForward failed: %v", err)
 	}
 }
+
+func TestParsePortNamedAndFormatted(t *testing.T) {
+	cases := []struct {
+		in   string
+		want int
+	}{
+		{in: "443", want: 443},
+		{in: "https", want: 443},
+		{in: "HTTPS", want: 443},
+		{in: "http", want: 80},
+		{in: "443 (HTTPS)", want: 443},
+		{in: "8443-8445", want: 8443},
+		{in: "", want: 0},
+	}
+	for _, tc := range cases {
+		if got := parsePort(tc.in); got != tc.want {
+			t.Fatalf("parsePort(%q) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+}

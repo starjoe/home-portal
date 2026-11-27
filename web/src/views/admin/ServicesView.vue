@@ -161,7 +161,14 @@ onMounted(loadAll)
               <div v-if="s.expose_wan" class="space-y-0.5">
                 <div class="flex items-center gap-1.5">
                   <span class="rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] text-sky-300 uppercase">
-                    {{ s.protocol === 'l4' ? `L4 ${s.l4_proto}` : 'L7 HTTPS' }}
+                    {{ s.protocol === 'l4' ? `L4 ${s.l4_proto}` : (s.force_https ? 'L7 HTTPS' : 'L7 HTTP') }}
+                  </span>
+                  <span
+                    v-if="s.protocol === 'l7' && s.listen_port > 0 && s.listen_port !== s.wan_port"
+                    class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-mono text-amber-300"
+                    :title="`路由器 WAN :${s.wan_port} 映射至本机 Nginx :${s.listen_port}`"
+                  >
+                    WAN :{{ s.wan_port }} → :{{ s.listen_port }}
                   </span>
                   <span
                     v-if="s.protocol === 'l7' && s.path_routes && s.path_routes.length > 0"
@@ -237,6 +244,7 @@ onMounted(loadAll)
     <ServiceModal
       :open="modalOpen"
       :initial="editing"
+      :services="services"
       :certs="certs"
       :routers="routers"
       :settings="settings"

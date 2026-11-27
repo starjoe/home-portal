@@ -494,3 +494,66 @@ func TestSyncAllServicesPruneAndRollback(t *testing.T) {
 		t.Fatalf("expected original app_1.conf to remain after rollback: %v", err)
 	}
 }
+
+func TestRenderL7CrossPortMapping(t *testing.T) {
+	cert := &models.Certificate{
+		CertPath: "/data/certs/cert_1/fullchain.pem",
+		KeyPath:  "/data/certs/cert_1/privkey.pem",
+	}
+
+	crossSvc := &models.Service{
+		ID:               50,
+		Name:             "WebAppCrossPort",
+		Protocol:         models.ProtocolL7,
+		Domain:           "app.home.example.com",
+		WANPort:          443,
+		ListenPort:       8443,
+		UpstreamHost:     "192.168.10.30",
+		UpstreamPort:     3000,
+		UpstreamScheme:   "http",
+		ForceHTTPS:       true,
+		WebSocketEnabled: true,
+		RealIPEnabled:    true,
+		PathRoutes: []models.ServicePathRoute{
+			{
+				Label:        "WS",
+				Path:         "/ws",
+				MatchType:    models.PathMatchPrefix,
+				UpstreamPort: 3001,
+			},
+		},
+	}
+
+	out, err := RenderServiceConfig(crossSvc, cert)
+	if err != nil {
+		t.Fatalf("RenderServiceConfig cross-port failed: %v", err)
+	}
+	for _, want := range []string{
+		"# Port Mapping: WAN :443 -> Nginx :8443",
+		"listen 8443 ssl;",
+		"listen [::]:8443 ssl;",
+		"absolute_redirect off;",
+		"proxy_set_header X-Forwarded-Port 443;",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected cross-port config to contain %q, got:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "X-Forwarded-Port $server_port;") {
+		t.Fatalf("expected cross-port config not to use $server_port in X-Forwarded-Port, got:\n%s", out)
+	}
+
+	samePortSvc := *crossSvc
+	samePortSvc.WANPort = 8443
+	samePortSvc.ListenPort = 8443
+	sameOut, err := RenderServiceConfig(&samePortSvc, cert)
+	if err != nil {
+		t.Fatalf("RenderServiceConfig same-port failed: %v", err)
+	}
+	if strings.Contains(sameOut, "absolute_redirect off;") || strings.Contains(sameOut, "# Port Mapping:") {
+		t.Fatalf("expected same-port config not to emit cross-port directives, got:\n%s", sameOut)
+	}
+	if !strings.Contains(sameOut, "proxy_set_header X-Forwarded-Port $server_port;") {
+		t.Fatalf("expected same-port config to keep X-Forwarded-Port $server_port;, got:\n%s", sameOut)
+	}
+}

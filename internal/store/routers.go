@@ -263,7 +263,7 @@ func (s *Store) DeleteManagedRule(ctx context.Context, id int64) error {
 func (s *Store) CountActiveServicesByPort(ctx context.Context, routerID int64, proto string, wanPort int, excludeServiceID int64) (int, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT id, protocol, l4_proto, wan_port, listen_port, extra_ports_json FROM services
-WHERE expose_wan = 1 AND router_id = ? AND id != ? AND status != 'disabled'`,
+WHERE expose_wan = 1 AND router_id = ? AND id != ? AND status IN ('running', 'drift')`,
 		routerID, excludeServiceID)
 	if err != nil {
 		return 0, err

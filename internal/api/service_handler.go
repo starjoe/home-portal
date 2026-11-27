@@ -122,6 +122,12 @@ func (h *ServiceHandler) PreviewNginx(c *gin.Context) {
 	if svc.ID <= 0 {
 		svc.ID = 999
 	}
+	if svc.Protocol == "" {
+		svc.Protocol = models.ProtocolL7
+	}
+	if svc.Protocol == models.ProtocolL7 && svc.ListenPort <= 0 && h.orch != nil {
+		svc.ListenPort = h.orch.ResolveL7ListenPort(c.Request.Context(), &svc)
+	}
 	var cert *models.Certificate
 	if svc.Protocol == models.ProtocolL7 && svc.ForceHTTPS {
 		if svc.CertID > 0 {

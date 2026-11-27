@@ -632,3 +632,109 @@ func TestOrchestratorL7PathRoutesPersistenceAndValidation(t *testing.T) {
 		t.Fatalf("expected validation error for path without leading slash")
 	}
 }
+
+func TestOrchestratorL7CrossPortMappingAndSharedReuse(t *testing.T) {
+	orch, st, fakeRouter, confDir := setupOrchestratorEnv(t)
+	ctx := context.Background()
+	actor := Actor{UserID: 1, Username: "admin", ClientIP: "192.168.1.5"}
+
+	// 1. 首个 L7 服务将 WAN 443 映射到本机 Nginx 8443
+	svc1, err := orch.CreateOrUpdateService(ctx, actor, &models.Service{
+		Name:          "JellyfinCross",
+		ExposeWAN:     true,
+		Protocol:      models.ProtocolL7,
+		Domain:        "jf.home.example.com",
+		WANPort:       443,
+		ListenPort:    8443,
+		UpstreamHost:  "192.168.1.20",
+		UpstreamPort:  8096,
+		ForceHTTPS:    true,
+		RealIPEnabled: true,
+	}, false)
+	if err != nil || svc1.Status != models.ServiceStatusRunning {
+		t.Fatalf("publish cross-port svc1 failed: %+v err=%v", svc1, err)
+	}
+	if svc1.WANPort != 443 || svc1.ListenPort != 8443 {
+		t.Fatalf("expected svc1 WANPort=443 ListenPort=8443, got wan=%d listen=%d", svc1.WANPort, svc1.ListenPort)
+	}
+	if dnat := fakeRouter.rules["dnat-tcp-443"]; dnat.WANPort != 443 || dnat.TargetIP != "192.168.1.10" || dnat.TargetPort != 8443 {
+		t.Fatalf("unexpected DNAT rule for WAN 443 -> 8443: %+v", dnat)
+	}
+	if flt := fakeRouter.rules["filter-tcp-443"]; flt.TargetIP != "192.168.1.10" || flt.TargetPort != 8443 {
+		t.Fatalf("unexpected Filter rule for WAN 443 -> 8443: %+v", flt)
+	}
+	managedRule, err := st.GetManagedRuleByPort(ctx, 1, models.L4ProtoTCP, 443)
+	if err != nil || managedRule.TargetIP != "192.168.1.10" || managedRule.TargetPort != 8443 {
+		t.Fatalf("unexpected managed_rules record: %+v err=%v", managedRule, err)
+	}
+	confBytes, err := os.ReadFile(filepath.Join(confDir, fmt.Sprintf("app_%d.conf", svc1.ID)))
+	if err != nil {
+		t.Fatalf("read svc1 nginx conf failed: %v", err)
+	}
+	confStr := string(confBytes)
+	if !strings.Contains(confStr, "listen 8443 ssl;") || !strings.Contains(confStr, "X-Forwarded-Port 443;") {
+		t.Fatalf("expected nginx conf to listen on 8443 and forward port 443, got:\n%s", confStr)
+	}
+	drift, err := orch.DetectDrift(ctx, 1)
+	if err != nil || len(drift.Items) != 0 {
+		t.Fatalf("expected 0 drift items for cross-port rule, got drift=%+v err=%v", drift, err)
+	}
+
+	// 2. 第二个 L7 服务同走 WAN 443，ListenPort 留空(0) 时应自动继承 8443 并复用路由器规则
+	svc2, err := orch.CreateOrUpdateService(ctx, actor, &models.Service{
+		Name:         "ImmichCross",
+		ExposeWAN:    true,
+		Protocol:     models.ProtocolL7,
+		Domain:       "photo.home.example.com",
+		WANPort:      443,
+		ListenPort:   0,
+		UpstreamHost: "192.168.1.21",
+		UpstreamPort: 2283,
+		ForceHTTPS:   true,
+	}, false)
+	if err != nil || svc2.Status != models.ServiceStatusRunning {
+		t.Fatalf("publish shared cross-port svc2 failed: %+v err=%v", svc2, err)
+	}
+	if svc2.ListenPort != 8443 {
+		t.Fatalf("expected svc2 to inherit ListenPort=8443, got %d", svc2.ListenPort)
+	}
+	if fakeRouter.createCalls != 1 {
+		t.Fatalf("expected router rule reuse without extra CreatePortForward call, got createCalls=%d", fakeRouter.createCalls)
+	}
+
+	// 3. 第三个 L7 服务显式指定 WAN 443 -> ListenPort 443 必须触发冲突保护并提示目标端口 8443
+	_, err = orch.CreateOrUpdateService(ctx, actor, &models.Service{
+		Name:         "ConflictSamePort",
+		ExposeWAN:    true,
+		Protocol:     models.ProtocolL7,
+		Domain:       "conflict.home.example.com",
+		WANPort:      443,
+		ListenPort:   443,
+		UpstreamHost: "192.168.1.22",
+		UpstreamPort: 8080,
+		ForceHTTPS:   true,
+	}, false)
+	if err == nil || !strings.Contains(err.Error(), "8443") {
+		t.Fatalf("expected conflict error mentioning existing target port 8443, got %v", err)
+	}
+
+	// 4. 删除 svc2 后，将唯一占用的 svc1 监听端口清空(0)，应能顺利切回 443 -> 443
+	if err := orch.DeleteService(ctx, actor, svc2.ID); err != nil {
+		t.Fatalf("DeleteService svc2 failed: %v", err)
+	}
+	svc1.ListenPort = 0
+	updatedSvc1, err := orch.CreateOrUpdateService(ctx, actor, svc1, false)
+	if err != nil || updatedSvc1.ListenPort != 443 {
+		t.Fatalf("expected sole svc1 with ListenPort=0 to revert to 443, got %+v err=%v", updatedSvc1, err)
+	}
+	if dnat := fakeRouter.rules["dnat-tcp-443"]; dnat.TargetPort != 443 {
+		t.Fatalf("expected router DNAT rule updated to TargetPort=443, got %+v", dnat)
+	}
+	confBytesAfter, err := os.ReadFile(filepath.Join(confDir, fmt.Sprintf("app_%d.conf", svc1.ID)))
+	if err != nil {
+		t.Fatalf("read updated svc1 nginx conf failed: %v", err)
+	}
+	if !strings.Contains(string(confBytesAfter), "listen 443 ssl;") {
+		t.Fatalf("expected reverted nginx conf to listen on 443, got:\n%s", string(confBytesAfter))
+	}
+}

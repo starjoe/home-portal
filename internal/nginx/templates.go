@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"text/template"
 
@@ -19,6 +20,9 @@ var (
 )
 
 const l7Template = `# Managed by HomeLab Portal - Service #{{.Service.ID}} ({{.Service.Name}})
+{{- if .CrossPort }}
+# Port Mapping: WAN :{{.WANPort}} -> Nginx :{{.ListenPort}}
+{{- end }}
 server {
 {{- if .UseTLS }}
     listen {{.ListenPort}} ssl;
@@ -35,6 +39,9 @@ server {
     listen [::]:{{.ListenPort}};
 {{- end }}
     server_name {{.Service.Domain}};
+{{- if .CrossPort }}
+    absolute_redirect off;
+{{- end }}
 
     client_max_body_size {{.ClientMaxBodySize}};
 {{- range .PathRoutes }}
@@ -51,7 +58,7 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-Host $http_host;
-        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header X-Forwarded-Port {{$.ForwardedPort}};
 {{- else }}
         proxy_set_header Host $http_host;
 {{- end }}
@@ -74,7 +81,7 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-Host $http_host;
-        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header X-Forwarded-Port {{.ForwardedPort}};
 {{- else }}
         proxy_set_header Host $http_host;
 {{- end }}
@@ -140,7 +147,10 @@ type l7TemplateData struct {
 	UseTLS            bool
 	CertPath          string
 	KeyPath           string
+	WANPort           int
 	ListenPort        int
+	CrossPort         bool
+	ForwardedPort     string
 	UpstreamScheme    string
 	ClientMaxBodySize string
 	PathRoutes        []renderedPathRoute
@@ -306,6 +316,12 @@ func RenderServiceConfigs(svc *models.Service, cert *models.Certificate) (l7Conf
 			return "", "", err
 		}
 
+		crossPort := svc.WANPort > 0 && svc.WANPort != listenPort
+		forwardedPort := "$server_port"
+		if crossPort {
+			forwardedPort = strconv.Itoa(svc.WANPort)
+		}
+
 		var buf bytes.Buffer
 		if err := parsedL7Tmpl.Execute(&buf, l7TemplateData{
 			Service:           svc,
@@ -313,7 +329,10 @@ func RenderServiceConfigs(svc *models.Service, cert *models.Certificate) (l7Conf
 			UseTLS:            useTLS,
 			CertPath:          certPath,
 			KeyPath:           keyPath,
+			WANPort:           svc.WANPort,
 			ListenPort:        listenPort,
+			CrossPort:         crossPort,
+			ForwardedPort:     forwardedPort,
 			UpstreamScheme:    scheme,
 			ClientMaxBodySize: bodySize,
 			PathRoutes:        renderedRoutes,

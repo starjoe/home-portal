@@ -7,6 +7,7 @@ import BaseDialog from '@/components/BaseDialog.vue'
 const props = defineProps<{
   open: boolean
   initial?: ServiceModel | null
+  services?: ServiceModel[]
   certs: Certificate[]
   routers: RouterConfig[]
   settings: SystemSettings | null
@@ -27,6 +28,7 @@ const rangeProto = ref<'tcp' | 'udp' | 'tcp/udp'>('tcp')
 const rangeHint = ref('')
 const showL7ExtraPorts = ref(false)
 const showPathRoutes = ref(false)
+const listenPortInput = ref<number | ''>('')
 
 interface EditablePortRow {
   label: string
@@ -163,6 +165,7 @@ watch(
         auto_issue_cert: true,
       })
       if (props.initial.protocol === 'l4') {
+        listenPortInput.value = ''
         const rows: EditablePortRow[] = []
         if ((props.initial.wan_port || 0) > 0 || (props.initial.upstream_port || 0) > 0) {
           rows.push({
@@ -182,6 +185,10 @@ watch(
         pathRows.value = []
         showPathRoutes.value = false
       } else {
+        listenPortInput.value =
+          props.initial.listen_port > 0 && props.initial.listen_port !== props.initial.wan_port
+            ? props.initial.listen_port
+            : ''
         portRows.value = (props.initial.extra_ports || []).map(toEditableRow)
         showL7ExtraPorts.value = portRows.value.length > 0
         pathRows.value = (props.initial.path_routes || []).map(toEditablePathRow)
@@ -206,7 +213,7 @@ watch(
         l4_direct_forward: false,
         domain: props.settings?.ddns_domain ? `app.${props.settings.ddns_domain}` : '',
         wan_port: defPort,
-        listen_port: defPort,
+        listen_port: 0,
         upstream_host: '',
         upstream_port: 8080,
         upstream_scheme: 'http',
@@ -225,6 +232,7 @@ watch(
       showL7ExtraPorts.value = false
       pathRows.value = []
       showPathRoutes.value = false
+      listenPortInput.value = ''
     }
   },
   { immediate: true }
@@ -249,6 +257,41 @@ watch(
     }
   }
 )
+
+const effectiveRouterId = computed(() => {
+  const rid = Number(form.router_id) || 0
+  if (rid > 0) return rid
+  return (
+    props.routers.find((r) => r.enabled && r.is_default)?.id ||
+    props.routers.find((r) => r.enabled)?.id ||
+    0
+  )
+})
+
+const sharedWanListenPort = computed(() => {
+  const wanPort = Number(form.wan_port) || 0
+  if (form.protocol !== 'l7' || wanPort <= 0) return 0
+  const rid = effectiveRouterId.value
+  const matched = (props.services || []).find(
+    (s) =>
+      s.id !== (form.id || 0) &&
+      s.expose_wan &&
+      (s.status === 'running' || s.status === 'drift') &&
+      s.protocol === 'l7' &&
+      s.wan_port === wanPort &&
+      (rid === 0 || s.router_id === rid) &&
+      s.listen_port > 0 &&
+      s.listen_port !== s.wan_port
+  )
+  return matched?.listen_port || 0
+})
+
+const effectiveL7ListenPort = computed(() => {
+  const explicit = Number(listenPortInput.value) || 0
+  if (explicit > 0) return explicit
+  if (sharedWanListenPort.value > 0) return sharedWanListenPort.value
+  return Number(form.wan_port) || props.settings?.default_wan_https_port || 8443
+})
 
 const computedWanPreview = computed(() => {
   if (!form.expose_wan || form.protocol !== 'l7') return ''
@@ -486,8 +529,18 @@ function buildOrchestrationPayload(): { payload: Partial<ServiceModel> | null; e
     return { payload }
   }
 
-  if (!payload.listen_port || payload.listen_port <= 0) {
-    payload.listen_port = payload.wan_port
+  const wanPort = Number(payload.wan_port) || 0
+  if (wanPort <= 0 || wanPort > 65535) {
+    return { payload: null, error: 'L7 外网入口端口必须在 1-65535 之间' }
+  }
+  if (listenPortInput.value !== '' && listenPortInput.value !== null && listenPortInput.value !== undefined) {
+    const lp = Number(listenPortInput.value)
+    if (!Number.isInteger(lp) || lp <= 0 || lp > 65535) {
+      return { payload: null, error: `本机 Nginx 监听端口 (${listenPortInput.value}) 必须在 1-65535 之间` }
+    }
+    payload.listen_port = lp
+  } else {
+    payload.listen_port = 0
   }
   payload.extra_ports = validRows.map((r) => {
     const wp = Number(r.wan_port)
@@ -659,22 +712,61 @@ async function handleSubmit() {
           <div v-if="form.expose_wan" class="space-y-4 border-t border-slate-800 pt-4">
             <!-- L7 模式顶部主入口配置 -->
             <template v-if="form.protocol === 'l7'">
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label class="block text-xs font-medium text-slate-300 mb-1">代理协议层级</label>
-                  <select v-model="form.protocol" class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white">
+                  <label for="svc-protocol-l7" class="block text-xs font-medium text-slate-300 mb-1">代理协议层级</label>
+                  <select id="svc-protocol-l7" v-model="form.protocol" class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white">
                     <option value="l7">L7 HTTP / HTTPS 反代</option>
                     <option value="l4">L4 Stream (TCP/UDP)</option>
                   </select>
                 </div>
                 <div>
-                  <label class="block text-xs font-medium text-slate-300 mb-1">外网反代域名 *</label>
-                  <input v-model="form.domain" required class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" placeholder="jellyfin.home.example.com" />
+                  <label for="svc-domain" class="block text-xs font-medium text-slate-300 mb-1">外网反代域名 *</label>
+                  <input id="svc-domain" v-model="form.domain" required spellcheck="false" autocapitalize="none" class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" placeholder="jellyfin.home.example.com" />
                 </div>
-                <div>
-                  <label class="block text-xs font-medium text-slate-300 mb-1">外网入口端口 *</label>
-                  <input v-model.number="form.wan_port" @input="form.listen_port = form.wan_port" type="number" min="1" max="65535" required class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" />
+              </div>
+
+              <div class="space-y-1.5">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label for="svc-wan-port" class="block text-xs font-medium text-slate-300 mb-1">外网入口端口 (WAN) *</label>
+                    <input
+                      id="svc-wan-port"
+                      v-model.number="form.wan_port"
+                      type="number"
+                      min="1"
+                      max="65535"
+                      inputmode="numeric"
+                      required
+                      aria-describedby="svc-port-mapping-hint"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
+                    />
+                  </div>
+                  <div>
+                    <label for="svc-listen-port" class="block text-xs font-medium text-slate-300 mb-1">本机 Nginx 监听端口（可选）</label>
+                    <input
+                      id="svc-listen-port"
+                      v-model.number="listenPortInput"
+                      type="number"
+                      min="1"
+                      max="65535"
+                      inputmode="numeric"
+                      aria-describedby="svc-port-mapping-hint"
+                      :placeholder="sharedWanListenPort ? `留空自动复用 ${sharedWanListenPort}` : `留空同外网端口 (${form.wan_port || '如 8443'})`"
+                      class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
+                    />
+                  </div>
                 </div>
+                <p id="svc-port-mapping-hint" class="text-[11px] text-slate-400">
+                  <template v-if="effectiveL7ListenPort !== (Number(form.wan_port) || 0)">
+                    <span class="text-amber-300 font-medium">跨端口映射：</span>
+                    路由器 <span class="font-mono text-slate-200">WAN :{{ form.wan_port }}</span> → 本机 Nginx <span class="font-mono text-amber-300">:{{ effectiveL7ListenPort }}</span> → 上游 <span class="font-mono text-slate-200">{{ form.upstream_host || '内网 IP' }}:{{ form.upstream_port || '端口' }}</span>
+                    <span v-if="!listenPortInput && sharedWanListenPort" class="text-sky-300">（留空已自动继承同 WAN 端口既有映射）</span>
+                  </template>
+                  <template v-else>
+                    如需将路由器 <span class="font-mono text-slate-300">WAN :{{ form.wan_port || 443 }}</span> 转发至本机程序的 <span class="font-mono text-slate-300">8443</span> 等非标端口，在右侧填写 <span class="font-mono text-slate-300">8443</span> 即可；留空默认与外网入口端口一致。
+                  </template>
+                </p>
               </div>
 
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">

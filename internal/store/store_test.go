@@ -111,6 +111,13 @@ func TestStoreCertMatchingAndPortRefCount(t *testing.T) {
 	if err := s.CreateService(ctx, svc2); err != nil {
 		t.Fatalf("CreateService 2 failed: %v", err)
 	}
+	errSvc := &models.Service{
+		Name: "FailedApp", ExposeWAN: true, Protocol: models.ProtocolL7,
+		WANPort: 8443, ListenPort: 8443, RouterID: 1, UpstreamHost: "192.168.1.12", UpstreamPort: 8080, Status: models.ServiceStatusError,
+	}
+	if err := s.CreateService(ctx, errSvc); err != nil {
+		t.Fatalf("CreateService error svc failed: %v", err)
+	}
 
 	got2, err := s.GetService(ctx, svc2.ID)
 	if err != nil || len(got2.ExtraPorts) != 1 || got2.ExtraPorts[0].WANPort != 21116 || got2.ExtraPorts[0].Proto != models.L4ProtoTCPUDP {

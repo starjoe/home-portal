@@ -432,9 +432,24 @@ func parsePort(s string) int {
 	if s == "" {
 		return 0
 	}
-	if idx := strings.IndexAny(s, ":-"); idx > 0 {
+	if idx := strings.IndexAny(s, " (:-"); idx > 0 {
 		s = s[:idx]
 	}
-	n, _ := strconv.Atoi(strings.TrimSpace(s))
+	s = strings.TrimSpace(s)
+	switch strings.ToLower(s) {
+	case "https":
+		return 443
+	case "http":
+		return 80
+	case "ssh":
+		return 22
+	case "dns", "domain":
+		return 53
+	case "ftp":
+		return 21
+	case "smtp":
+		return 25
+	}
+	n, _ := strconv.Atoi(s)
 	return n
 }

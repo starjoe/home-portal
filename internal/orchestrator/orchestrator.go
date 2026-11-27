@@ -117,6 +117,13 @@ func (o *Orchestrator) CreateOrUpdateService(ctx context.Context, actor Actor, r
 		return nil, fmt.Errorf("读取系统设置失败: %w", err)
 	}
 
+	// 若未显式选择路由器，自动绑定默认启用路由器
+	if req.RouterID <= 0 {
+		if defRouter, rErr := o.store.GetDefaultEnabledRouter(ctx); rErr == nil {
+			req.RouterID = defRouter.ID
+		}
+	}
+
 	if req.Protocol == "" {
 		req.Protocol = models.ProtocolL7
 	}
@@ -124,18 +131,27 @@ func (o *Orchestrator) CreateOrUpdateService(ctx context.Context, actor Actor, r
 		if req.WANPort <= 0 {
 			req.WANPort = settings.DefaultWANHTTPSPort
 		}
+		if req.WANPort <= 0 || req.WANPort > 65535 {
+			return nil, fmt.Errorf("L7 外网入口端口 (%d) 必须在 1-65535 之间", req.WANPort)
+		}
 		if req.ListenPort <= 0 {
-			req.ListenPort = req.WANPort
+			req.ListenPort = o.ResolveL7ListenPort(ctx, req)
+		}
+		if req.ListenPort <= 0 || req.ListenPort > 65535 {
+			return nil, fmt.Errorf("L7 本机监听端口 (%d) 必须在 1-65535 之间", req.ListenPort)
 		}
 		if strings.TrimSpace(req.Domain) == "" && settings.DDNSDomain != "" {
 			return nil, errors.New("开启 L7 外网访问必须填写反代域名")
 		}
 	} else {
-		if req.WANPort <= 0 {
-			return nil, errors.New("开启 L4 外网访问必须填写外网端口")
+		if req.WANPort <= 0 || req.WANPort > 65535 {
+			return nil, errors.New("开启 L4 外网访问必须填写 1-65535 之间的外网端口")
 		}
 		if req.ListenPort <= 0 {
 			req.ListenPort = req.WANPort
+		}
+		if req.ListenPort <= 0 || req.ListenPort > 65535 {
+			return nil, fmt.Errorf("L4 本机监听端口 (%d) 必须在 1-65535 之间", req.ListenPort)
 		}
 		if req.L4Proto == "" {
 			req.L4Proto = models.L4ProtoTCP
@@ -146,13 +162,6 @@ func (o *Orchestrator) CreateOrUpdateService(ctx context.Context, actor Actor, r
 	}
 	if err := normalizeAndValidatePathRoutes(req); err != nil {
 		return nil, err
-	}
-
-	// 若未显式选择路由器，自动绑定默认启用路由器
-	if req.RouterID <= 0 {
-		if defRouter, rErr := o.store.GetDefaultEnabledRouter(ctx); rErr == nil {
-			req.RouterID = defRouter.ID
-		}
 	}
 
 	// 步骤 1：校验或自动匹配/申请 SSL 证书（仅 L7 且 ForceHTTPS）
@@ -252,7 +261,7 @@ func (o *Orchestrator) CreateOrUpdateService(ctx context.Context, actor Actor, r
 		action = "service.update_publish"
 	}
 	o.store.RecordAudit(ctx, actor.UserID, actor.Username, action, "service", fmt.Sprintf("%d", req.ID), actor.ClientIP, models.AuditSuccess, map[string]any{
-		"name": req.Name, "protocol": req.Protocol, "domain": req.Domain, "wan_port": req.WANPort, "cert_id": req.CertID, "l4_direct_forward": req.L4DirectForward,
+		"name": req.Name, "protocol": req.Protocol, "domain": req.Domain, "wan_port": req.WANPort, "listen_port": req.ListenPort, "cert_id": req.CertID, "l4_direct_forward": req.L4DirectForward,
 	})
 	return req, nil
 }
@@ -774,8 +783,12 @@ func (o *Orchestrator) ensureRouterPortForwards(ctx context.Context, cfg *models
 				return rErr
 			}
 			if refs > 0 {
-				return fmt.Errorf("外网端口 %d/%s 正被其他服务共用（当前指向 %s:%d），无法修改为 %s:%d",
-					ep.WANPort, strings.ToUpper(ep.Proto), existing.TargetIP, existing.TargetPort, tIP, tPort)
+				if existing.TargetIP == tIP {
+					return fmt.Errorf("外网端口 %d/%s 正被其他 %d 个服务共用（当前指向 %s:%d），无法修改为 %s:%d（请将本机监听端口设为 %d 以共用该入口，或先迁移其他共用服务）",
+						ep.WANPort, strings.ToUpper(ep.Proto), refs, existing.TargetIP, existing.TargetPort, tIP, tPort, existing.TargetPort)
+				}
+				return fmt.Errorf("外网端口 %d/%s 正被其他 %d 个服务共用（当前指向 %s:%d），无法修改为 %s:%d",
+					ep.WANPort, strings.ToUpper(ep.Proto), refs, existing.TargetIP, existing.TargetPort, tIP, tPort)
 			}
 			pending = append(pending, pendingItem{
 				ep:         ep,
@@ -1009,6 +1022,41 @@ func (o *Orchestrator) recordOrchestrationFailure(ctx context.Context, actor Act
 		"name":  svc.Name,
 		"error": cause.Error(),
 	})
+}
+
+// ResolveL7ListenPort 解析 L7 服务的有效 Nginx 监听端口；当未显式指定时，优先复用同 WAN 端口既有共用服务的映射端口，否则回退为 WANPort
+func (o *Orchestrator) ResolveL7ListenPort(ctx context.Context, req *models.Service) int {
+	if req == nil {
+		return 0
+	}
+	if req.ListenPort > 0 {
+		return req.ListenPort
+	}
+	settings, _ := o.store.GetSettings(ctx)
+	wanPort := req.WANPort
+	if wanPort <= 0 && settings != nil {
+		wanPort = settings.DefaultWANHTTPSPort
+	}
+	routerID := req.RouterID
+	if routerID <= 0 {
+		if defRouter, err := o.store.GetDefaultEnabledRouter(ctx); err == nil {
+			routerID = defRouter.ID
+		}
+	}
+	if routerID > 0 && wanPort > 0 && settings != nil {
+		hostLANIP := strings.TrimSpace(settings.HostLANIP)
+		if hostLANIP != "" {
+			if existing, err := o.store.GetManagedRuleByPort(ctx, routerID, models.L4ProtoTCP, wanPort); err == nil &&
+				existing.SyncStatus == models.RuleSyncSynced &&
+				existing.TargetPort > 0 &&
+				existing.TargetIP == hostLANIP {
+				if refs, rErr := o.store.CountActiveServicesByPort(ctx, routerID, models.L4ProtoTCP, wanPort, req.ID); rErr == nil && refs > 0 {
+					return existing.TargetPort
+				}
+			}
+		}
+	}
+	return wanPort
 }
 
 func effectiveProto(svc *models.Service) string {
