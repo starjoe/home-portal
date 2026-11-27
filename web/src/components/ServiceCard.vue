@@ -6,6 +6,7 @@ import {
 } from 'lucide-vue-next'
 import { api, type PortalService, type ServicePreviewMeta } from '@/api/client'
 import type { CardDensity, PortalTheme, PortalViewMode } from '@/utils/portalTheme'
+import { L, displayGroupName } from '@/i18n'
 
 const props = defineProps<{
   service: PortalService
@@ -86,10 +87,10 @@ const targetAddress = computed(() => {
 })
 
 const activeChannelLabel = computed(() => {
-  if (!props.service.lan_url && props.service.wan_url) return '外网直达'
-  if (preferLAN.value && props.service.lan_url) return '内网直连'
-  if (!preferLAN.value && props.service.wan_url) return '外网通道'
-  return props.service.lan_url ? '仅内网' : '外网通道'
+  if (!props.service.lan_url && props.service.wan_url) return L('外网直达', 'External Link')
+  if (preferLAN.value && props.service.lan_url) return L('内网直连', 'LAN Direct')
+  if (!preferLAN.value && props.service.wan_url) return L('外网通道', 'WAN Tunnel')
+  return props.service.lan_url ? L('仅内网', 'LAN Only') : L('外网通道', 'WAN Tunnel')
 })
 
 const isL4 = computed(() => props.service.protocol === 'l4')
@@ -208,7 +209,7 @@ async function copyAddress() {
       <img
         v-if="showFaviconImg"
         :src="iconSrc"
-        :alt="`${service.name} 图标`"
+        :alt="L(`${service.name} 图标`, `${service.name} icon`)"
         loading="lazy"
         :class="['object-contain', densityClasses.iconImg]"
         @error="onFaviconError"
@@ -219,7 +220,7 @@ async function copyAddress() {
           'absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-slate-950/80',
           service.health_status === 'online' ? 'bg-emerald-400' : service.health_status === 'offline' ? 'bg-rose-400' : 'bg-slate-500'
         ]"
-        :aria-label="service.health_status === 'online' ? '在线' : service.health_status === 'offline' ? '离线' : '状态未知'"
+        :aria-label="service.health_status === 'online' ? L('在线', 'Online') : service.health_status === 'offline' ? L('离线', 'Offline') : L('状态未知', 'Unknown status')"
       />
     </div>
     <div class="min-w-0 flex-1">
@@ -264,7 +265,7 @@ async function copyAddress() {
           <span class="h-2 w-2 rounded-full bg-emerald-400/80" />
         </div>
         <span :class="['max-w-[70%] truncate font-mono text-[10px]', theme.textMuted]">
-          {{ targetAddress || '未配置地址' }}
+          {{ targetAddress || L('未配置地址', 'No URL configured') }}
         </span>
       </div>
 
@@ -272,7 +273,7 @@ async function copyAddress() {
         <template v-if="canRenderLiveIframe">
           <iframe
             :src="targetAddress"
-            :title="`${service.name} 实时预览`"
+            :title="L(`${service.name} 实时预览`, `${service.name} live preview`)"
             sandbox="allow-same-origin allow-scripts"
             loading="lazy"
             referrerpolicy="no-referrer"
@@ -284,7 +285,7 @@ async function copyAddress() {
             class="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/60 backdrop-blur-sm"
           >
             <img v-if="showFaviconImg" :src="iconSrc" alt="" class="h-9 w-9 rounded-lg object-contain" @error="onFaviconError" />
-            <span class="text-[11px] text-slate-300">正在加载实时网页预览...</span>
+            <span class="text-[11px] text-slate-300">{{ L('正在加载实时网页预览...', 'Loading live web preview...') }}</span>
           </div>
         </template>
 
@@ -318,13 +319,13 @@ async function copyAddress() {
                     {{ previewMeta?.title || service.name }}
                   </div>
                   <div :class="['text-[10px]', theme.textMuted]">
-                    {{ isL4 ? `四层端口转发 (${service.l4_proto.toUpperCase()})` : (previewMeta?.status_code ? `HTTP ${previewMeta.status_code} · 网页快照` : '网页元数据快照') }}
+                    {{ isL4 ? L(`四层端口转发 (${service.l4_proto.toUpperCase()})`, `L4 Port Forward (${service.l4_proto.toUpperCase()})`) : (previewMeta?.status_code ? L(`HTTP ${previewMeta.status_code} · 网页快照`, `HTTP ${previewMeta.status_code} · Web Snapshot`) : L('网页元数据快照', 'Web Metadata Snapshot')) }}
                   </div>
                 </div>
               </div>
             </div>
             <p :class="['relative line-clamp-2 text-[11px] leading-relaxed', theme.textSecondary]">
-              {{ previewMeta?.description || service.description || '点击卡片即可在新标签页快速打开该服务' }}
+              {{ previewMeta?.description || service.description || L('点击卡片即可在新标签页快速打开该服务', 'Click card to open this service in a new tab') }}
             </p>
           </div>
         </template>
@@ -342,7 +343,7 @@ async function copyAddress() {
             <img
               v-if="showFaviconImg"
               :src="iconSrc"
-              :alt="`${service.name} 图标`"
+              :alt="L(`${service.name} 图标`, `${service.name} icon`)"
               loading="lazy"
               :class="['object-contain', densityClasses.iconImg]"
               @error="onFaviconError"
@@ -363,10 +364,10 @@ async function copyAddress() {
                 </a>
                 <span v-else>{{ service.name }}</span>
               </h3>
-              <Lock v-if="service.visibility === 'admin'" class="h-3.5 w-3.5 shrink-0 text-amber-400" title="仅管理员可见" aria-hidden="true" />
+              <Lock v-if="service.visibility === 'admin'" class="h-3.5 w-3.5 shrink-0 text-amber-400" :title="L('仅管理员可见', 'Admin only')" aria-hidden="true" />
             </div>
             <p :class="['mt-0.5 truncate', theme.textSecondary, densityClasses.desc]">
-              {{ service.description || service.group_name }}
+              {{ service.description || displayGroupName(service.group_name) }}
             </p>
           </div>
         </div>
@@ -385,7 +386,7 @@ async function copyAddress() {
             aria-hidden="true"
           />
           <span>
-            {{ service.health_status === 'online' ? `${service.health_latency_ms}ms` : service.health_status === 'offline' ? '离线' : '未知' }}
+            {{ service.health_status === 'online' ? `${service.health_latency_ms}ms` : service.health_status === 'offline' ? L('离线', 'Offline') : L('未知', 'Unknown') }}
           </span>
         </div>
       </div>
@@ -404,7 +405,7 @@ async function copyAddress() {
             class="relative z-10 rounded-md bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-300"
             :title="extraPortsSummary"
           >
-            +{{ service.extra_ports.length }} 端口
+            +{{ service.extra_ports.length }} {{ L('端口', 'ports') }}
           </span>
         </div>
 
@@ -414,12 +415,12 @@ async function copyAddress() {
             type="button"
             @click.stop.prevent="copyAddress"
             :class="['inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition', theme.subtleBtn]"
-            :aria-label="`复制 ${service.name} 访问地址`"
+            :aria-label="L(`复制 ${service.name} 访问地址`, `Copy URL for ${service.name}`)"
             :title="targetAddress"
           >
             <Check v-if="copied" class="h-3 w-3 text-emerald-400" aria-hidden="true" />
             <Copy v-else class="h-3 w-3" aria-hidden="true" />
-            <span>{{ copied ? '已复制' : (isL4 ? targetAddress : '复制') }}</span>
+            <span>{{ copied ? L('已复制', 'Copied') : (isL4 ? targetAddress : L('复制', 'Copy')) }}</span>
           </button>
           <ExternalLink v-if="hasNavigableLink" :class="['h-3.5 w-3.5 transition', theme.textMuted]" aria-hidden="true" />
         </div>

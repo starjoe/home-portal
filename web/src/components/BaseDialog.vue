@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { attachDialogClosedByFallback, closeTopLayerDialog } from '@/utils/modernWeb'
+import { L } from '@/i18n'
 
 const props = withDefaults(
   defineProps<{
@@ -109,7 +110,7 @@ onBeforeUnmount(() => {
         </div>
         <button
           type="button"
-          aria-label="关闭弹窗"
+          :aria-label="L('关闭弹窗', 'Close dialog')"
           @click="requestClose"
           class="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white transition"
         >

@@ -5,19 +5,22 @@ import {
   Plus, Trash2, Check, Copy, Settings2, Globe
 } from 'lucide-vue-next'
 import BaseDialog from '@/components/BaseDialog.vue'
-import { api, type PortalService } from '@/api/client'
+import { type PortalService } from '@/api/client'
 import type { PortalTheme } from '@/utils/portalTheme'
 import { isImeEnter } from '@/utils/modernWeb'
 import {
   buildSearchQueryUrl,
   createBookmarkId,
   evaluateSimpleMath,
+  getEngineName,
+  getEngineShortLabel,
   getHostDisplay,
   looksLikeDirectUrl,
   normalizeHttpUrl,
   type NavBookmark,
   type SearchEngine,
 } from '@/utils/portalNav'
+import { L, displayGroupName, locale } from '@/i18n'
 
 const props = defineProps<{
   theme: PortalTheme
@@ -50,10 +53,10 @@ const now = ref(new Date())
 let clockTimer: ReturnType<typeof setInterval> | undefined
 
 const timeStr = computed(() =>
-  now.value.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  now.value.toLocaleTimeString(locale.value === 'en-US' ? 'en-US' : 'zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 )
 const dateStr = computed(() =>
-  now.value.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })
+  now.value.toLocaleDateString(locale.value === 'en-US' ? 'en-US' : 'zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })
 )
 
 const activeEngine = computed(
@@ -151,7 +154,7 @@ const quickMatches = computed<QuickMatchItem[]>(() => {
         key: `svc-${svc.id}`,
         kind: 'service',
         name: svc.name,
-        sub: svc.group_name || '家庭服务',
+        sub: svc.group_name ? displayGroupName(svc.group_name) : L('家庭服务', 'Home Service'),
         url: href,
       })
     }
@@ -250,15 +253,15 @@ function handleAddEngine() {
   const name = newEngineName.value.trim()
   let tpl = newEngineTpl.value.trim()
   if (!name) {
-    newEngineError.value = '请输入搜索引擎名称'
+    newEngineError.value = L('请输入搜索引擎名称', 'Please enter a search engine name')
     return
   }
   if (!/^https?:\/\//i.test(tpl)) {
-    newEngineError.value = '搜索 URL 必须以 http:// 或 https:// 开头'
+    newEngineError.value = L('搜索 URL 必须以 http:// 或 https:// 开头', 'Search URL must start with http:// or https://')
     return
   }
   if (!tpl.includes('{query}') && !tpl.includes('%s')) {
-    newEngineError.value = '搜索 URL 模板必须包含 {query} 或 %s 占位符'
+    newEngineError.value = L('搜索 URL 模板必须包含 {query} 或 %s 占位符', 'Search URL template must contain {query} or %s placeholder')
     return
   }
   tpl = tpl.replace(/%s/g, '{query}')
@@ -295,12 +298,11 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleGlobalKeydown)
 })
 
-// 快捷切换胶囊展示常用前 5 个 + 自定义
 const quickSwitchEngines = computed(() => props.engines.slice(0, 8))
 </script>
 
 <template>
-  <section aria-label="全网搜索与快捷工具" class="mx-auto mb-7 max-w-3xl">
+  <section :aria-label="L('全网搜索与快捷工具', 'Web search and quick tools')" class="mx-auto mb-7 max-w-3xl">
     <!-- 紧凑时间日期抬头 -->
     <div v-if="showClock" class="mb-4 text-center select-none">
       <div
@@ -340,14 +342,14 @@ const quickSwitchEngines = computed(() => props.engines.slice(0, 8))
           'inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition shrink-0',
           theme.subtleBtn
         ]"
-        title="切换搜索引擎"
+        :title="L('切换搜索引擎', 'Switch search engine')"
       >
         <span
           class="h-2.5 w-2.5 rounded-full shrink-0"
           :style="{ backgroundColor: activeEngine?.color || '#38bdf8' }"
           aria-hidden="true"
         />
-        <span class="max-w-[5.5rem] truncate">{{ activeEngine?.shortLabel || '搜索' }}</span>
+        <span class="max-w-[5.5rem] truncate">{{ activeEngine ? getEngineShortLabel(activeEngine) : L('搜索', 'Search') }}</span>
         <ChevronDown class="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
       </button>
 
@@ -356,18 +358,18 @@ const quickSwitchEngines = computed(() => props.engines.slice(0, 8))
         id="portal-search-engine-popover"
         ref="popoverEl"
         popover="auto"
-        aria-label="选择搜索引擎"
+        :aria-label="L('选择搜索引擎', 'Select search engine')"
         :class="['mwg-engine-popover w-72 rounded-2xl border p-2.5 shadow-2xl space-y-1.5', theme.panelBg]"
       >
         <div class="flex items-center justify-between px-2 py-1">
-          <span :class="['text-[11px] font-semibold', theme.textSecondary]">选择搜索引擎</span>
+          <span :class="['text-[11px] font-semibold', theme.textSecondary]">{{ L('选择搜索引擎', 'Search Engine') }}</span>
           <button
             type="button"
             @click="openEngineManager"
             class="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:underline"
           >
             <Settings2 class="h-3 w-3" aria-hidden="true" />
-            <span>自定义引擎</span>
+            <span>{{ L('自定义引擎', 'Custom') }}</span>
           </button>
         </div>
 
@@ -389,7 +391,7 @@ const quickSwitchEngines = computed(() => props.engines.slice(0, 8))
                 :style="{ backgroundColor: eng.color }"
                 aria-hidden="true"
               />
-              <span class="truncate font-medium">{{ eng.name }}</span>
+              <span class="truncate font-medium">{{ getEngineName(eng) }}</span>
             </span>
             <Check v-if="eng.id === activeEngineId" class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           </button>
@@ -397,7 +399,7 @@ const quickSwitchEngines = computed(() => props.engines.slice(0, 8))
       </div>
 
       <!-- 搜索输入框 -->
-      <label for="portal-global-search" class="visually-hidden">输入关键词搜索或直达网址</label>
+      <label for="portal-global-search" class="visually-hidden">{{ L('输入关键词搜索或直达网址', 'Search or enter URL') }}</label>
       <div class="relative flex-1 min-w-0">
         <input
           id="portal-global-search"
@@ -408,7 +410,7 @@ const quickSwitchEngines = computed(() => props.engines.slice(0, 8))
           type="search"
           enterkeyhint="search"
           autocomplete="off"
-          :placeholder="isLocalMode ? '实时筛选页面中的服务与导航网址...' : `在 ${activeEngine?.name} 中搜索，或输入算式 / 网址 (按 / 聚焦)`"
+          :placeholder="isLocalMode ? L('实时筛选页面中的服务与导航网址...', 'Filter services and bookmarks...') : L(`在 ${activeEngine ? getEngineName(activeEngine) : ''} 中搜索，或输入算式 / 网址 (按 / 聚焦)`, `Search ${activeEngine ? getEngineName(activeEngine) : ''}, or type math / URL (press /)`)"
           :class="[
             'w-full bg-transparent px-2.5 py-2 text-sm focus:outline-none',
             theme.textPrimary,
@@ -421,7 +423,7 @@ const quickSwitchEngines = computed(() => props.engines.slice(0, 8))
         v-if="query"
         type="button"
         @click="clearQuery"
-        aria-label="清空输入"
+        :aria-label="L('清空输入', 'Clear search')"
         :class="['rounded-xl p-2 transition', theme.textMuted, 'hover:text-sky-400']"
       >
         <X class="h-4 w-4" aria-hidden="true" />
@@ -432,7 +434,7 @@ const quickSwitchEngines = computed(() => props.engines.slice(0, 8))
         class="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-400 transition shrink-0 shadow-sm"
       >
         <Search class="h-3.5 w-3.5" aria-hidden="true" />
-        <span class="hidden sm:inline">{{ isLocalMode ? '筛选' : '搜索' }}</span>
+        <span class="hidden sm:inline">{{ isLocalMode ? L('筛选', 'Filter') : L('搜索', 'Search') }}</span>
       </button>
     </form>
 
@@ -449,16 +451,16 @@ const quickSwitchEngines = computed(() => props.engines.slice(0, 8))
         ]"
       >
         <span class="h-1.5 w-1.5 rounded-full" :style="{ backgroundColor: eng.color }" aria-hidden="true" />
-        <span>{{ eng.shortLabel }}</span>
+        <span>{{ getEngineShortLabel(eng) }}</span>
       </button>
       <button
         type="button"
         @click="openEngineManager"
         :class="['inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition', theme.pillIdle]"
-        title="添加或管理自定义搜索引擎"
+        :title="L('添加或管理自定义搜索引擎', 'Add or manage custom search engines')"
       >
         <Plus class="h-3 w-3" aria-hidden="true" />
-        <span>引擎</span>
+        <span>{{ L('引擎', 'Engines') }}</span>
       </button>
     </div>
 
@@ -484,7 +486,7 @@ const quickSwitchEngines = computed(() => props.engines.slice(0, 8))
         >
           <Check v-if="calcCopied" class="h-3 w-3 text-emerald-400" aria-hidden="true" />
           <Copy v-else class="h-3 w-3" aria-hidden="true" />
-          <span>{{ calcCopied ? '已复制' : '复制结果' }}</span>
+          <span>{{ calcCopied ? L('已复制', 'Copied') : L('复制结果', 'Copy') }}</span>
         </button>
       </div>
 
@@ -520,7 +522,7 @@ const quickSwitchEngines = computed(() => props.engines.slice(0, 8))
           class="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/25 transition"
         >
           <ArrowUpRight class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>直接访问 {{ getHostDisplay(directUrlCandidate) }}</span>
+          <span>{{ L(`直接访问 ${getHostDisplay(directUrlCandidate)}`, `Open ${getHostDisplay(directUrlCandidate)}`) }}</span>
         </a>
 
         <button
@@ -529,7 +531,7 @@ const quickSwitchEngines = computed(() => props.engines.slice(0, 8))
           :class="['inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs transition', theme.subtleBtn]"
         >
           <Languages class="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-          <span>必应翻译 "{{ query.trim().slice(0, 24) }}{{ query.trim().length > 24 ? '…' : '' }}"</span>
+          <span>{{ L('必应翻译', 'Translate') }} "{{ query.trim().slice(0, 24) }}{{ query.trim().length > 24 ? '…' : '' }}"</span>
         </button>
       </div>
     </div>
@@ -537,26 +539,26 @@ const quickSwitchEngines = computed(() => props.engines.slice(0, 8))
     <!-- 自定义搜索引擎管理弹窗 -->
     <BaseDialog
       :open="engineManagerOpen"
-      title="管理搜索引擎"
-      subtitle="添加您自己的常用搜索或站内检索模板（使用 {query} 或 %s 作为关键词占位符）"
+      :title="L('管理搜索引擎', 'Manage Search Engines')"
+      :subtitle="L('添加您自己的常用搜索或站内检索模板（使用 {query} 或 %s 作为关键词占位符）', 'Add your custom search templates (use {query} or %s as the query placeholder)')"
       max-width-class="max-w-lg"
       @close="engineManagerOpen = false"
     >
       <div class="p-6 space-y-5">
         <form @submit.prevent="handleAddEngine" class="rounded-2xl border border-slate-800 bg-slate-950/60 p-4 space-y-3">
-          <div class="text-xs font-semibold text-white">新增自定义引擎</div>
+          <div class="text-xs font-semibold text-white">{{ L('新增自定义引擎', 'Add Custom Engine') }}</div>
           <div>
-            <label for="custom-engine-name" class="mb-1 block text-xs text-slate-400">引擎名称</label>
+            <label for="custom-engine-name" class="mb-1 block text-xs text-slate-400">{{ L('引擎名称', 'Engine Name') }}</label>
             <input
               id="custom-engine-name"
               v-model="newEngineName"
               type="text"
-              placeholder="例如：Docker Hub / 豆瓣"
+              :placeholder="L('例如：Docker Hub / 豆瓣', 'e.g. Docker Hub / Wikipedia')"
               class="w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
             />
           </div>
           <div>
-            <label for="custom-engine-tpl" class="mb-1 block text-xs text-slate-400">搜索链接模板</label>
+            <label for="custom-engine-tpl" class="mb-1 block text-xs text-slate-400">{{ L('搜索链接模板', 'Search URL Template') }}</label>
             <input
               id="custom-engine-tpl"
               v-model="newEngineTpl"
@@ -572,18 +574,18 @@ const quickSwitchEngines = computed(() => props.engines.slice(0, 8))
               class="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-medium text-white hover:bg-sky-400 transition"
             >
               <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>添加引擎</span>
+              <span>{{ L('添加引擎', 'Add Engine') }}</span>
             </button>
           </div>
         </form>
 
         <div class="space-y-2">
-          <div class="text-xs font-semibold text-slate-300">已有自定义引擎</div>
+          <div class="text-xs font-semibold text-slate-300">{{ L('已有自定义引擎', 'Custom Engines') }}</div>
           <div
             v-if="engines.filter((e) => !e.builtin).length === 0"
             class="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500"
           >
-            尚未添加自定义搜索引擎
+            {{ L('尚未添加自定义搜索引擎', 'No custom search engines added yet') }}
           </div>
           <div
             v-for="eng in engines.filter((e) => !e.builtin)"
@@ -598,7 +600,7 @@ const quickSwitchEngines = computed(() => props.engines.slice(0, 8))
               type="button"
               @click="emit('delete-engine', eng.id)"
               class="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400 transition"
-              :aria-label="`删除 ${eng.name}`"
+              :aria-label="L(`删除 ${eng.name}`, `Delete ${eng.name}`)"
             >
               <Trash2 class="h-4 w-4" aria-hidden="true" />
             </button>

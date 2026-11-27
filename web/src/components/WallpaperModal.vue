@@ -5,10 +5,13 @@ import BaseDialog from '@/components/BaseDialog.vue'
 import { api, type BingWallpaperItem } from '@/api/client'
 import {
   BUILTIN_WALLPAPERS,
+  getWallpaperName,
+  getWallpaperSubtitle,
   normalizeHttpUrl,
   type WallpaperConfig,
   type WallpaperMode,
 } from '@/utils/portalNav'
+import { L } from '@/i18n'
 
 const props = defineProps<{
   open: boolean
@@ -86,7 +89,7 @@ function selectBing(idx: number) {
 function applyCustomUrl() {
   const normalized = normalizeHttpUrl(customUrlInput.value)
   if (!normalized) {
-    urlError.value = '请输入合法的 http:// 或 https:// 图片地址'
+    urlError.value = L('请输入合法的 http:// 或 https:// 图片地址', 'Please enter a valid http:// or https:// image URL')
     return
   }
   urlError.value = ''
@@ -106,11 +109,11 @@ function handleFileChange(e: Event) {
   input.value = ''
   if (!file) return
   if (!file.type.startsWith('image/')) {
-    uploadError.value = '请选择有效的图片文件（PNG / JPG / WebP 等）'
+    uploadError.value = L('请选择有效的图片文件（PNG / JPG / WebP 等）', 'Please select a valid image file (PNG / JPG / WebP, etc.)')
     return
   }
   if (file.size > 15 * 1024 * 1024) {
-    uploadError.value = '图片大小不能超过 15MB'
+    uploadError.value = L('图片大小不能超过 15MB', 'Image size cannot exceed 15MB')
     return
   }
   uploadError.value = ''
@@ -118,12 +121,12 @@ function handleFileChange(e: Event) {
   emit('upload-local', file)
 }
 
-const tabs: { key: WallpaperMode; label: string; icon: any }[] = [
-  { key: 'none', label: '主题默认', icon: Sparkles },
-  { key: 'bing', label: '必应每日一图', icon: Globe },
-  { key: 'preset', label: '内置精选', icon: ImageIcon },
-  { key: 'url', label: '自定义与本地', icon: Upload },
-]
+const tabs = computed<{ key: WallpaperMode; label: string; icon: any }[]>(() => [
+  { key: 'none', label: L('主题默认', 'Theme Default'), icon: Sparkles },
+  { key: 'bing', label: L('必应每日一图', 'Bing Daily'), icon: Globe },
+  { key: 'preset', label: L('内置精选', 'Built-in'), icon: ImageIcon },
+  { key: 'url', label: L('自定义与本地', 'Custom & Local'), icon: Upload },
+])
 
 const isCustomOrLocalTab = computed(() => activeTab.value === 'url' || activeTab.value === 'local')
 
@@ -137,8 +140,8 @@ onMounted(() => {
 <template>
   <BaseDialog
     :open="open"
-    title="壁纸与背景视觉设置"
-    subtitle="自由切换主题渐变、必应每日风景、离线精选或本地自定义图片"
+    :title="L('壁纸与背景视觉设置', 'Wallpaper & Background Settings')"
+    :subtitle="L('自由切换主题渐变、必应每日风景、离线精选或本地自定义图片', 'Switch between theme gradients, Bing daily wallpapers, offline presets, or custom images')"
     max-width-class="max-w-2xl"
     @close="emit('close')"
   >
@@ -150,7 +153,7 @@ onMounted(() => {
 
     <div class="p-6 space-y-5">
       <!-- 模式导航 -->
-      <div role="tablist" aria-label="壁纸来源" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <div role="tablist" :aria-label="L('壁纸来源', 'Wallpaper source')" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <button
           v-for="tab in tabs"
           :key="tab.key"
@@ -173,23 +176,23 @@ onMounted(() => {
       <!-- 主题默认 -->
       <div v-if="activeTab === 'none'" class="rounded-2xl border border-slate-800 bg-slate-950/60 p-6 text-center space-y-2">
         <Sparkles class="mx-auto h-8 w-8 text-sky-400" aria-hidden="true" />
-        <h3 class="text-sm font-medium text-white">已启用主题原生渐变背景</h3>
+        <h3 class="text-sm font-medium text-white">{{ L('已启用主题原生渐变背景', 'Theme Native Gradient Enabled') }}</h3>
         <p class="text-xs text-slate-400">
-          当前使用「主题与布局」中选中的背景风格，零额外图片加载开销。您也可以切换到上方其他选项卡启用高清壁纸。
+          {{ L('当前使用「主题与布局」中选中的背景风格，零额外图片加载开销。您也可以切换到上方其他选项卡启用高清壁纸。', 'Using the gradient style from "Theme & Layout" with zero extra image overhead. You can switch tabs above to enable wallpapers.') }}
         </p>
       </div>
 
       <!-- 必应每日一图 -->
       <div v-else-if="activeTab === 'bing'" class="space-y-3">
         <div class="flex items-center justify-between text-xs">
-          <span class="text-slate-400">来自 Bing 中国每日精选壁纸（自动服务端代理与缓存）</span>
+          <span class="text-slate-400">{{ L('来自 Bing 中国每日精选壁纸（自动服务端代理与缓存）', 'Daily wallpapers from Bing (proxied & cached by server)') }}</span>
           <button
             type="button"
             @click="fetchBingList"
             class="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300"
           >
             <RefreshCw :class="['h-3.5 w-3.5', bingLoading ? 'animate-spin' : '']" aria-hidden="true" />
-            <span>刷新</span>
+            <span>{{ L('刷新', 'Refresh') }}</span>
           </button>
         </div>
 
@@ -200,8 +203,8 @@ onMounted(() => {
         <div v-else-if="bingOffline || bingItems.length === 0" class="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 flex items-start gap-2.5 text-xs text-amber-200">
           <AlertCircle class="h-4 w-4 shrink-0 mt-0.5 text-amber-400" aria-hidden="true" />
           <div>
-            <p class="font-medium">当前无法连接到必应壁纸服务</p>
-            <p class="mt-1 text-amber-200/80">如果服务器处于纯离线局域网环境，您可以改用「内置精选」离线壁纸或「自定义与本地」上传本地图片。</p>
+            <p class="font-medium">{{ L('当前无法连接到必应壁纸服务', 'Unable to reach Bing Wallpaper service') }}</p>
+            <p class="mt-1 text-amber-200/80">{{ L('如果服务器处于纯离线局域网环境，您可以改用「内置精选」离线壁纸或「自定义与本地」上传本地图片。', 'If the server is offline, try the "Built-in" presets or upload a local image under "Custom & Local".') }}</p>
           </div>
         </div>
 
@@ -235,7 +238,7 @@ onMounted(() => {
             </div>
             <div class="bg-slate-950/90 px-2.5 py-1.5">
               <div class="truncate text-[11px] font-medium text-slate-200">{{ item.title }}</div>
-              <div class="text-[10px] text-slate-500">{{ item.idx === 0 ? '今日' : item.startdate }}</div>
+              <div class="text-[10px] text-slate-500">{{ item.idx === 0 ? L('今日', 'Today') : item.startdate }}</div>
             </div>
           </button>
         </div>
@@ -258,7 +261,7 @@ onMounted(() => {
           <div class="relative aspect-video w-full overflow-hidden bg-slate-950">
             <img
               :src="preset.dataUrl"
-              :alt="preset.name"
+              :alt="getWallpaperName(preset)"
               loading="lazy"
               fetchpriority="low"
               class="h-full w-full object-cover transition duration-300 group-hover:scale-105"
@@ -271,8 +274,8 @@ onMounted(() => {
             </span>
           </div>
           <div class="bg-slate-950/90 px-3 py-2">
-            <div class="text-xs font-medium text-slate-100">{{ preset.name }}</div>
-            <div class="truncate text-[10px] text-slate-400">{{ preset.subtitle }}</div>
+            <div class="text-xs font-medium text-slate-100">{{ getWallpaperName(preset) }}</div>
+            <div class="truncate text-[10px] text-slate-400">{{ getWallpaperSubtitle(preset) }}</div>
           </div>
         </button>
       </div>
@@ -281,7 +284,7 @@ onMounted(() => {
       <div v-else class="space-y-4">
         <div class="rounded-2xl border border-slate-800 bg-slate-950/60 p-4 space-y-2.5">
           <label for="wallpaper-custom-url" class="block text-xs font-medium text-slate-200">
-            网络图片直链 (URL)
+            {{ L('网络图片直链 (URL)', 'Image URL') }}
           </label>
           <div class="flex flex-col sm:flex-row gap-2">
             <input
@@ -297,7 +300,7 @@ onMounted(() => {
               @click="applyCustomUrl"
               class="rounded-xl bg-sky-500 px-4 py-2 text-xs font-medium text-white hover:bg-sky-400 transition shrink-0"
             >
-              应用网络壁纸
+              {{ L('应用网络壁纸', 'Apply URL') }}
             </button>
           </div>
           <p v-if="urlError" class="text-xs text-rose-400">{{ urlError }}</p>
@@ -306,8 +309,8 @@ onMounted(() => {
         <div class="rounded-2xl border border-slate-800 bg-slate-950/60 p-4 space-y-3">
           <div class="flex items-center justify-between">
             <div>
-              <div class="text-xs font-medium text-slate-200">本地上传壁纸</div>
-              <div class="text-[11px] text-slate-400">图片仅保存在当前浏览器 IndexedDB 本地存储中，支持高清大图（≤ 15MB）</div>
+              <div class="text-xs font-medium text-slate-200">{{ L('本地上传壁纸', 'Local Wallpaper Upload') }}</div>
+              <div class="text-[11px] text-slate-400">{{ L('图片仅保存在当前浏览器 IndexedDB 本地存储中，支持高清大图（≤ 15MB）', 'Stored locally in browser IndexedDB (max 15MB)') }}</div>
             </div>
             <input
               ref="fileInputEl"
@@ -325,7 +328,7 @@ onMounted(() => {
               class="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-sky-500/50 hover:text-white transition"
             >
               <Upload class="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-              <span>{{ localBlobUrl ? '更换本地图片' : '选择本地图片' }}</span>
+              <span>{{ localBlobUrl ? L('更换本地图片', 'Replace Local Image') : L('选择本地图片', 'Choose Local Image') }}</span>
             </button>
 
             <button
@@ -335,7 +338,7 @@ onMounted(() => {
               class="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-xs font-medium text-sky-300 hover:bg-sky-500/25 transition"
             >
               <Check class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>使用已上传图片</span>
+              <span>{{ L('使用已上传图片', 'Use Uploaded Image') }}</span>
             </button>
 
             <button
@@ -345,12 +348,12 @@ onMounted(() => {
               class="inline-flex items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300 hover:bg-rose-500/20 transition"
             >
               <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>清除本地图片</span>
+              <span>{{ L('清除本地图片', 'Clear Local Image') }}</span>
             </button>
           </div>
 
           <div v-if="localBlobUrl" class="overflow-hidden rounded-xl border border-slate-800 max-h-36">
-            <img :src="localBlobUrl" alt="已上传本地壁纸预览" class="h-36 w-full object-cover" />
+            <img :src="localBlobUrl" :alt="L('已上传本地壁纸预览', 'Uploaded local wallpaper preview')" class="h-36 w-full object-cover" />
           </div>
           <p v-if="uploadError" class="text-xs text-rose-400">{{ uploadError }}</p>
         </div>
@@ -360,7 +363,7 @@ onMounted(() => {
       <div v-if="wallpaper.mode !== 'none'" class="rounded-2xl border border-slate-800 bg-slate-950/70 p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <div class="mb-1.5 flex items-center justify-between text-xs">
-            <label for="wp-blur-range" class="text-slate-300">背景模糊度</label>
+            <label for="wp-blur-range" class="text-slate-300">{{ L('背景模糊度', 'Backdrop Blur') }}</label>
             <span class="font-mono text-sky-400">{{ wallpaper.blur }}px</span>
           </div>
           <input
@@ -376,7 +379,7 @@ onMounted(() => {
         </div>
         <div>
           <div class="mb-1.5 flex items-center justify-between text-xs">
-            <label for="wp-dim-range" class="text-slate-300">背景遮罩浓度（提升文字清晰度）</label>
+            <label for="wp-dim-range" class="text-slate-300">{{ L('背景遮罩浓度（提升文字清晰度）', 'Backdrop Dimming (Readability)') }}</label>
             <span class="font-mono text-sky-400">{{ wallpaper.dim }}%</span>
           </div>
           <input

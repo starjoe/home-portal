@@ -1,3 +1,5 @@
+import { L } from '@/i18n'
+
 export interface User {
   id: number
   username: string
@@ -409,7 +411,7 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     data = { error: text }
   }
   if (!resp.ok) {
-    throw new ApiError(data?.error || `请求失败 (${resp.status})`, resp.status, data)
+    throw new ApiError(data?.error || L(`请求失败 (${resp.status})`, `Request failed (${resp.status})`), resp.status, data)
   }
   return data as T
 }
@@ -434,7 +436,7 @@ async function requestBlob(url: string, options: RequestInit = {}): Promise<{ bl
     } catch {
       data = { error: text }
     }
-    throw new ApiError(data?.error || `请求失败 (${resp.status})`, resp.status, data)
+    throw new ApiError(data?.error || L(`请求失败 (${resp.status})`, `Request failed (${resp.status})`), resp.status, data)
   }
   const headerName = resp.headers.get('X-Backup-Filename') || ''
   let filename = headerName

@@ -2,7 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { ExternalLink, Pencil, Trash2, ArrowUp, ArrowDown } from 'lucide-vue-next'
 import type { CardDensity, PortalTheme, PortalViewMode } from '@/utils/portalTheme'
-import { buildSiteFaviconUrl, getHostDisplay, type NavBookmark } from '@/utils/portalNav'
+import { buildSiteFaviconUrl, displayBookmarkGroup, getHostDisplay, type NavBookmark } from '@/utils/portalNav'
+import { L } from '@/i18n'
 
 const props = defineProps<{
   bookmark: NavBookmark
@@ -141,7 +142,7 @@ const densityClasses = computed(() => {
       <img
         v-if="showFaviconImg"
         :src="iconSrc"
-        :alt="`${bookmark.name} 图标`"
+        :alt="L(`${bookmark.name} 图标`, `${bookmark.name} icon`)"
         loading="lazy"
         :class="['object-contain', densityClasses.iconImg]"
         @error="onFaviconError"
@@ -176,8 +177,8 @@ const densityClasses = computed(() => {
         type="button"
         @click.stop.prevent="emit('move-up', bookmark)"
         :class="['rounded-lg border p-1 transition', theme.subtleBtn]"
-        :aria-label="`前移 ${bookmark.name}`"
-        title="前移"
+        :aria-label="L(`前移 ${bookmark.name}`, `Move ${bookmark.name} up`)"
+        :title="L('前移', 'Move up')"
       >
         <ArrowUp class="h-3 w-3" aria-hidden="true" />
       </button>
@@ -186,8 +187,8 @@ const densityClasses = computed(() => {
         type="button"
         @click.stop.prevent="emit('move-down', bookmark)"
         :class="['rounded-lg border p-1 transition', theme.subtleBtn]"
-        :aria-label="`后移 ${bookmark.name}`"
-        title="后移"
+        :aria-label="L(`后移 ${bookmark.name}`, `Move ${bookmark.name} down`)"
+        :title="L('后移', 'Move down')"
       >
         <ArrowDown class="h-3 w-3" aria-hidden="true" />
       </button>
@@ -195,8 +196,8 @@ const densityClasses = computed(() => {
         type="button"
         @click.stop.prevent="emit('edit', bookmark)"
         :class="['rounded-lg border p-1 transition', theme.subtleBtn]"
-        :aria-label="`编辑 ${bookmark.name}`"
-        title="编辑"
+        :aria-label="L(`编辑 ${bookmark.name}`, `Edit ${bookmark.name}`)"
+        :title="L('编辑', 'Edit')"
       >
         <Pencil class="h-3 w-3" aria-hidden="true" />
       </button>
@@ -205,8 +206,8 @@ const densityClasses = computed(() => {
         type="button"
         @click.stop.prevent="emit('delete', bookmark)"
         class="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1 text-rose-300 hover:bg-rose-500/20 transition"
-        :aria-label="`删除 ${bookmark.name}`"
-        title="删除"
+        :aria-label="L(`删除 ${bookmark.name}`, `Delete ${bookmark.name}`)"
+        :title="L('删除', 'Delete')"
       >
         <Trash2 class="h-3 w-3" aria-hidden="true" />
       </button>
@@ -235,7 +236,7 @@ const densityClasses = computed(() => {
           <img
             v-if="showFaviconImg"
             :src="iconSrc"
-            :alt="`${bookmark.name} 图标`"
+            :alt="L(`${bookmark.name} 图标`, `${bookmark.name} icon`)"
             loading="lazy"
             :class="['object-contain', densityClasses.iconImg]"
             @error="onFaviconError"
@@ -261,7 +262,7 @@ const densityClasses = computed(() => {
       </div>
 
       <span :class="['service-card-channel-badge shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium', theme.subtleBtn]">
-        {{ bookmark.group }}
+        {{ displayBookmarkGroup(bookmark.group) }}
       </span>
     </div>
 
@@ -282,8 +283,8 @@ const densityClasses = computed(() => {
             type="button"
             @click.stop.prevent="emit('move-up', bookmark)"
             :class="['rounded-lg border p-1 transition', theme.subtleBtn]"
-            :aria-label="`前移 ${bookmark.name}`"
-            title="前移"
+            :aria-label="L(`前移 ${bookmark.name}`, `Move ${bookmark.name} up`)"
+            :title="L('前移', 'Move up')"
           >
             <ArrowUp class="h-3 w-3" aria-hidden="true" />
           </button>
@@ -292,8 +293,8 @@ const densityClasses = computed(() => {
             type="button"
             @click.stop.prevent="emit('move-down', bookmark)"
             :class="['rounded-lg border p-1 transition', theme.subtleBtn]"
-            :aria-label="`后移 ${bookmark.name}`"
-            title="后移"
+            :aria-label="L(`后移 ${bookmark.name}`, `Move ${bookmark.name} down`)"
+            :title="L('后移', 'Move down')"
           >
             <ArrowDown class="h-3 w-3" aria-hidden="true" />
           </button>
@@ -301,8 +302,8 @@ const densityClasses = computed(() => {
             type="button"
             @click.stop.prevent="emit('edit', bookmark)"
             :class="['rounded-lg border p-1 transition', theme.subtleBtn]"
-            :aria-label="`编辑 ${bookmark.name}`"
-            title="编辑"
+            :aria-label="L(`编辑 ${bookmark.name}`, `Edit ${bookmark.name}`)"
+            :title="L('编辑', 'Edit')"
           >
             <Pencil class="h-3 w-3" aria-hidden="true" />
           </button>
@@ -310,8 +311,8 @@ const densityClasses = computed(() => {
             type="button"
             @click.stop.prevent="emit('delete', bookmark)"
             class="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1 text-rose-300 hover:bg-rose-500/20 transition"
-            :aria-label="`删除 ${bookmark.name}`"
-            title="删除"
+            :aria-label="L(`删除 ${bookmark.name}`, `Delete ${bookmark.name}`)"
+            :title="L('删除', 'Delete')"
           >
             <Trash2 class="h-3 w-3" aria-hidden="true" />
           </button>

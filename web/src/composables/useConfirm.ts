@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import { L } from '@/i18n'
 
 interface ConfirmOptions {
   title?: string
@@ -19,10 +20,10 @@ interface ConfirmState {
 
 export const confirmState = reactive<ConfirmState>({
   open: false,
-  title: '请确认操作',
+  title: '',
   message: '',
-  confirmText: '确认',
-  cancelText: '取消',
+  confirmText: '',
+  cancelText: '',
   danger: true,
 })
 
@@ -34,10 +35,10 @@ export function confirmAction(opts: ConfirmOptions | string): Promise<boolean> {
     resolver = null
   }
   const normalized: ConfirmOptions = typeof opts === 'string' ? { message: opts } : opts
-  confirmState.title = normalized.title || '请确认操作'
+  confirmState.title = normalized.title || L('请确认操作', 'Confirm Action')
   confirmState.message = normalized.message
-  confirmState.confirmText = normalized.confirmText || '确认继续'
-  confirmState.cancelText = normalized.cancelText || '取消'
+  confirmState.confirmText = normalized.confirmText || L('确认继续', 'Confirm')
+  confirmState.cancelText = normalized.cancelText || L('取消', 'Cancel')
   confirmState.danger = normalized.danger !== false
   confirmState.open = true
 

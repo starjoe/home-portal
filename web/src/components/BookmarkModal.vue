@@ -3,7 +3,8 @@ import { reactive, ref, watch } from 'vue'
 import { Globe, Wand2, Loader2, Save } from 'lucide-vue-next'
 import BaseDialog from '@/components/BaseDialog.vue'
 import { api } from '@/api/client'
-import { normalizeHttpUrl, type NavBookmark } from '@/utils/portalNav'
+import { displayBookmarkGroup, normalizeHttpUrl, type NavBookmark } from '@/utils/portalNav'
+import { L } from '@/i18n'
 
 const props = defineProps<{
   open: boolean
@@ -72,7 +73,7 @@ function handleUrlBlur() {
 async function fetchSiteMeta() {
   const norm = normalizeHttpUrl(form.url)
   if (!norm) {
-    formError.value = '请先输入合法的 http:// 或 https:// 网址'
+    formError.value = L('请先输入合法的 http:// 或 https:// 网址', 'Please enter a valid http:// or https:// URL first')
     return
   }
   form.url = norm
@@ -81,17 +82,15 @@ async function fetchSiteMeta() {
   fetchingMeta.value = true
   try {
     const meta = await api.portalSiteMeta(norm)
-    if (meta.title && !form.name.trim()) {
-      form.name = meta.title.slice(0, 80)
-    } else if (meta.title) {
+    if (meta.title) {
       form.name = meta.title.slice(0, 80)
     }
     if (meta.description) {
       form.description = meta.description.slice(0, 160)
     }
-    metaMsg.value = '已自动获取网页标题与简介'
+    metaMsg.value = L('已自动获取网页标题与简介', 'Fetched page title and description')
   } catch (err: any) {
-    metaMsg.value = err?.message || '自动获取失败，可手动填写名称'
+    metaMsg.value = err?.message || L('自动获取失败，可手动填写名称', 'Failed to fetch metadata; please enter manually')
   } finally {
     fetchingMeta.value = false
   }
@@ -100,19 +99,19 @@ async function fetchSiteMeta() {
 function handleSubmit() {
   const normUrl = normalizeHttpUrl(form.url)
   if (!normUrl) {
-    formError.value = '请输入有效的 http:// 或 https:// 网址'
+    formError.value = L('请输入有效的 http:// 或 https:// 网址', 'Please enter a valid http:// or https:// URL')
     return
   }
   const name = form.name.trim()
   if (!name) {
-    formError.value = '请输入网站名称'
+    formError.value = L('请输入网站名称', 'Please enter a site name')
     return
   }
   let icon: string | undefined
   if (form.icon.trim()) {
     const normIcon = normalizeHttpUrl(form.icon)
     if (!normIcon) {
-      formError.value = '自定义图标地址必须是合法的 http:// 或 https:// 链接'
+      formError.value = L('自定义图标地址必须是合法的 http:// 或 https:// 链接', 'Custom icon URL must be a valid http:// or https:// link')
       return
     }
     icon = normIcon
@@ -132,8 +131,8 @@ function handleSubmit() {
 <template>
   <BaseDialog
     :open="open"
-    :title="bookmark ? '编辑导航网址' : '添加导航网址'"
-    subtitle="添加到首页快捷导航区；未登录本地保存，登录后自动云同步"
+    :title="bookmark ? L('编辑导航网址', 'Edit Bookmark') : L('添加导航网址', 'Add Bookmark')"
+    :subtitle="L('添加到首页快捷导航区；未登录本地保存，登录后自动云同步', 'Add to portal quick links; saved locally when signed out, synced to cloud when signed in')"
     max-width-class="max-w-lg"
     @close="emit('close')"
   >
@@ -145,7 +144,7 @@ function handleSubmit() {
 
     <form @submit.prevent="handleSubmit" class="p-6 space-y-4">
       <div>
-        <label for="bm-url" class="mb-1 block text-xs font-medium text-slate-300">网址 URL *</label>
+        <label for="bm-url" class="mb-1 block text-xs font-medium text-slate-300">{{ L('网址 URL *', 'Website URL *') }}</label>
         <div class="flex gap-2">
           <input
             id="bm-url"
@@ -162,19 +161,19 @@ function handleSubmit() {
             :disabled="fetchingMeta"
             @click="fetchSiteMeta"
             class="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:border-sky-500/50 hover:text-white disabled:opacity-50 transition shrink-0"
-            title="自动拉取网站标题与简介"
+            :title="L('自动拉取网站标题与简介', 'Auto-fetch site title and description')"
           >
             <Loader2 v-if="fetchingMeta" class="h-3.5 w-3.5 animate-spin text-sky-400" aria-hidden="true" />
             <Wand2 v-else class="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-            <span>自动获取</span>
+            <span>{{ L('自动获取', 'Auto Fetch') }}</span>
           </button>
         </div>
-        <p id="bm-url-err" class="mwg-field-error">请输入合法的网址（例如 https://example.com）</p>
+        <p id="bm-url-err" class="mwg-field-error">{{ L('请输入合法的网址（例如 https://example.com）', 'Please enter a valid URL (e.g. https://example.com)') }}</p>
         <p v-if="metaMsg" class="mt-1 text-[11px] text-sky-400">{{ metaMsg }}</p>
       </div>
 
       <div>
-        <label for="bm-name" class="mb-1 block text-xs font-medium text-slate-300">显示名称 *</label>
+        <label for="bm-name" class="mb-1 block text-xs font-medium text-slate-300">{{ L('显示名称 *', 'Display Name *') }}</label>
         <input
           id="bm-name"
           v-model="form.name"
@@ -182,20 +181,20 @@ function handleSubmit() {
           required
           maxlength="80"
           data-error="bm-name-err"
-          placeholder="例如：GitHub"
+          :placeholder="L('例如：GitHub', 'e.g. GitHub')"
           class="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
         />
-        <p id="bm-name-err" class="mwg-field-error">请填写网站显示名称</p>
+        <p id="bm-name-err" class="mwg-field-error">{{ L('请填写网站显示名称', 'Please enter a site name') }}</p>
       </div>
 
       <div>
-        <label for="bm-group" class="mb-1 block text-xs font-medium text-slate-300">所属分组</label>
+        <label for="bm-group" class="mb-1 block text-xs font-medium text-slate-300">{{ L('所属分组', 'Group') }}</label>
         <input
           id="bm-group"
           v-model="form.group"
           type="text"
           maxlength="32"
-          placeholder="常用导航"
+          :placeholder="L('常用导航', 'Quick Links')"
           class="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
         />
         <div v-if="existingGroups.length > 0" class="mt-2 flex flex-wrap gap-1.5">
@@ -211,25 +210,25 @@ function handleSubmit() {
                 : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
             ]"
           >
-            {{ g }}
+            {{ displayBookmarkGroup(g) }}
           </button>
         </div>
       </div>
 
       <div>
-        <label for="bm-desc" class="mb-1 block text-xs font-medium text-slate-300">简短描述（选填）</label>
+        <label for="bm-desc" class="mb-1 block text-xs font-medium text-slate-300">{{ L('简短描述（选填）', 'Description (optional)') }}</label>
         <input
           id="bm-desc"
           v-model="form.description"
           type="text"
           maxlength="160"
-          placeholder="例如：代码托管与开源项目平台"
+          :placeholder="L('例如：代码托管与开源项目平台', 'e.g. Code hosting and open-source platform')"
           class="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
         />
       </div>
 
       <div>
-        <label for="bm-icon" class="mb-1 block text-xs font-medium text-slate-300">自定义图标链接（选填，留空自动抓取站点 Favicon）</label>
+        <label for="bm-icon" class="mb-1 block text-xs font-medium text-slate-300">{{ L('自定义图标链接（选填，留空自动抓取站点 Favicon）', 'Custom Icon URL (optional; leave blank to auto-fetch favicon)') }}</label>
         <input
           id="bm-icon"
           v-model="form.icon"
@@ -249,14 +248,14 @@ function handleSubmit() {
           @click="emit('close')"
           class="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-medium text-slate-300 hover:text-white transition"
         >
-          取消
+          {{ L('取消', 'Cancel') }}
         </button>
         <button
           type="submit"
           class="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-medium text-white hover:bg-sky-400 transition"
         >
           <Save class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>保存网址</span>
+          <span>{{ L('保存网址', 'Save Bookmark') }}</span>
         </button>
       </div>
     </form>

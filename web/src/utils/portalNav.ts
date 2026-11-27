@@ -1,3 +1,5 @@
+import { L } from '@/i18n'
+
 export interface NavBookmark {
   id: string
   name: string
@@ -297,6 +299,60 @@ export const BUILTIN_WALLPAPERS: BuiltinWallpaper[] = [
     `),
   },
 ]
+
+const ENGINE_I18N: Record<string, { nameEn: string; shortEn: string }> = {
+  bing: { nameEn: 'Bing Search', shortEn: 'Bing' },
+  baidu: { nameEn: 'Baidu', shortEn: 'Baidu' },
+  google: { nameEn: 'Google', shortEn: 'Google' },
+  duckduckgo: { nameEn: 'DuckDuckGo', shortEn: 'DDG' },
+  github: { nameEn: 'GitHub', shortEn: 'GitHub' },
+  bilibili: { nameEn: 'Bilibili', shortEn: 'Bilibili' },
+  zhihu: { nameEn: 'Zhihu', shortEn: 'Zhihu' },
+  local: { nameEn: 'On-Page Filter', shortEn: 'Filter' },
+}
+
+export function getEngineName(eng: SearchEngine): string {
+  const en = ENGINE_I18N[eng.id]?.nameEn
+  return en ? L(eng.name, en) : eng.name
+}
+
+export function getEngineShortLabel(eng: SearchEngine): string {
+  const en = ENGINE_I18N[eng.id]?.shortEn
+  return en ? L(eng.shortLabel, en) : eng.shortLabel
+}
+
+const WALLPAPER_I18N: Record<string, { nameEn: string; subtitleEn: string }> = {
+  'aurora-peaks': { nameEn: 'Aurora Peaks', subtitleEn: 'Cyan aurora · layered night ridges' },
+  'nebula-horizon': { nameEn: 'Nebula Horizon', subtitleEn: 'Violet glow · serene deep space' },
+  'sunset-coast': { nameEn: 'Sunset Coast', subtitleEn: 'Amber dusk · ocean horizon' },
+  'emerald-mist': { nameEn: 'Emerald Mist', subtitleEn: 'Deep pine · soothing nature' },
+  'cyber-grid': { nameEn: 'Cyber Grid', subtitleEn: 'Neon rays · tech aesthetic' },
+  'misty-blue': { nameEn: 'Misty Blue', subtitleEn: 'Crisp light · clear daylight hills' },
+}
+
+export function getWallpaperName(wp: BuiltinWallpaper): string {
+  const en = WALLPAPER_I18N[wp.id]?.nameEn
+  return en ? L(wp.name, en) : wp.name
+}
+
+export function getWallpaperSubtitle(wp: BuiltinWallpaper): string {
+  const en = WALLPAPER_I18N[wp.id]?.subtitleEn
+  return en ? L(wp.subtitle, en) : wp.subtitle
+}
+
+const BOOKMARK_GROUP_I18N: Record<string, string> = {
+  常用导航: 'Quick Links',
+  开发效率: 'Dev Tools',
+  资讯影音: 'Media & News',
+  未分组: 'Ungrouped',
+}
+
+export function displayBookmarkGroup(group?: string): string {
+  const g = (group || '').trim()
+  if (!g) return L('常用导航', 'Quick Links')
+  const en = BOOKMARK_GROUP_I18N[g]
+  return en ? L(g, en) : g
+}
 
 export function createDefaultBookmarks(): NavBookmark[] {
   const now = Date.now()
@@ -723,7 +779,7 @@ export function evaluateSimpleMath(raw: string): string | null {
 function openAssetDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
-      reject(new Error('浏览器不支持 IndexedDB'))
+      reject(new Error(L('浏览器不支持 IndexedDB', 'Browser does not support IndexedDB')))
       return
     }
     const req = indexedDB.open(IDB_NAME, 1)
@@ -734,7 +790,7 @@ function openAssetDB(): Promise<IDBDatabase> {
       }
     }
     req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error || new Error('打开本地壁纸存储失败'))
+    req.onerror = () => reject(req.error || new Error(L('打开本地壁纸存储失败', 'Failed to open local wallpaper storage')))
   })
 }
 
@@ -749,7 +805,7 @@ export async function saveLocalWallpaperBlob(blob: Blob): Promise<void> {
     }
     tx.onerror = () => {
       db.close()
-      reject(tx.error || new Error('保存本地壁纸失败'))
+      reject(tx.error || new Error(L('保存本地壁纸失败', 'Failed to save local wallpaper')))
     }
   })
 }

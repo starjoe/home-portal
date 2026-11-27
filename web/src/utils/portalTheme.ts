@@ -1,3 +1,5 @@
+import { L } from '@/i18n'
+
 export type PortalViewMode = 'compact' | 'standard' | 'preview'
 export type PortalColumnSetting = 0 | 2 | 3 | 4 | 5 | 6
 export type CardDensity = 'lg' | 'md' | 'sm'
@@ -202,6 +204,25 @@ export function savePortalPrefs(prefs: PortalPrefs) {
 
 export function getThemeById(id: string): PortalTheme {
   return PORTAL_THEMES.find((t) => t.id === id) || PORTAL_THEMES[0]
+}
+
+const THEME_I18N_MAP: Record<string, { nameEn: string; subtitleEn: string }> = {
+  aurora: { nameEn: 'Aurora Abyss', subtitleEn: 'Deep night sky + subtle aurora' },
+  daylight: { nameEn: 'Daylight Minimal', subtitleEn: 'Crisp bright · eye-friendly' },
+  cyber: { nameEn: 'Cyber Neon', subtitleEn: 'Dark matrix + cyan-violet glow' },
+  sunset: { nameEn: 'Warm Sunset', subtitleEn: 'Warm amber · vintage tone' },
+  forest: { nameEn: 'Forest Mist', subtitleEn: 'Deep emerald · calm & restful' },
+  glass: { nameEn: 'Nebula Glass', subtitleEn: 'Soft gradient · frosted glass' },
+}
+
+export function getThemeLabel(theme: PortalTheme): string {
+  const en = THEME_I18N_MAP[theme.id]?.nameEn
+  return en ? L(theme.name, en) : theme.name
+}
+
+export function getThemeSubtitle(theme: PortalTheme): string {
+  const en = THEME_I18N_MAP[theme.id]?.subtitleEn
+  return en ? L(theme.subtitle, en) : theme.subtitle
 }
 
 export function computeGridClass(columns: PortalColumnSetting, viewMode: PortalViewMode): string {

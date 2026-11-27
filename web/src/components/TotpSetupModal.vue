@@ -4,6 +4,7 @@ import QRCode from 'qrcode'
 import { ShieldCheck, Copy, Check } from 'lucide-vue-next'
 import { api } from '@/api/client'
 import BaseDialog from '@/components/BaseDialog.vue'
+import { L } from '@/i18n'
 
 const props = defineProps<{
   open: boolean
@@ -37,7 +38,7 @@ watch(
       secret.value = res.secret
       qrDataUrl.value = await QRCode.toDataURL(res.otpauth_url, { width: 200, margin: 1 })
     } catch (e: any) {
-      errorMsg.value = e.message || '初始化 2FA 失败'
+      errorMsg.value = e.message || L('初始化 2FA 失败', 'Failed to initialize 2FA')
     } finally {
       loading.value = false
     }
@@ -53,7 +54,7 @@ async function confirmBind() {
     step.value = 'recovery'
     emit('enabled')
   } catch (e: any) {
-    errorMsg.value = e.message || '验证失败'
+    errorMsg.value = e.message || L('验证失败', 'Verification failed')
   } finally {
     loading.value = false
   }
@@ -67,7 +68,7 @@ async function copyAllRecovery() {
 </script>
 
 <template>
-  <BaseDialog :open="open" title="绑定双因素认证 (TOTP 2FA)" max-width-class="max-w-md" @close="emit('close')">
+  <BaseDialog :open="open" :title="L('绑定双因素认证 (TOTP 2FA)', 'Enable Two-Factor Authentication (TOTP 2FA)')" max-width-class="max-w-md" @close="emit('close')">
     <template #icon>
       <ShieldCheck class="h-5 w-5 text-sky-400" aria-hidden="true" />
     </template>
@@ -78,17 +79,17 @@ async function copyAllRecovery() {
       </div>
 
       <div v-if="step === 'scan'" class="space-y-4">
-        <p class="text-xs text-slate-400">请使用 Google Authenticator、1Password 或 Bitwarden 扫描下方二维码，或手动输入密钥。</p>
+        <p class="text-xs text-slate-400">{{ L('请使用 Google Authenticator、1Password 或 Bitwarden 扫描下方二维码，或手动输入密钥。', 'Scan the QR code below with Google Authenticator, 1Password, or Bitwarden, or enter the setup key manually.') }}</p>
         <div class="flex justify-center rounded-2xl bg-white p-4">
           <img v-if="qrDataUrl" :src="qrDataUrl" alt="2FA QR Code" class="h-44 w-44" />
         </div>
         <div class="rounded-xl bg-slate-950 p-3 text-center">
-          <div class="text-[11px] text-slate-400 mb-1">手动密钥</div>
+          <div class="text-[11px] text-slate-400 mb-1">{{ L('手动密钥', 'Manual Key') }}</div>
           <code class="text-xs font-mono text-sky-300 break-all">{{ secret }}</code>
         </div>
         <form @submit.prevent="confirmBind" class="space-y-3">
           <div>
-            <label for="totp-activate-code" class="block text-xs text-slate-300 mb-1">输入 6 位动态验证码完成激活</label>
+            <label for="totp-activate-code" class="block text-xs text-slate-300 mb-1">{{ L('输入 6 位动态验证码完成激活', 'Enter 6-digit verification code to activate') }}</label>
             <input
               id="totp-activate-code"
               name="one-time-code"
@@ -105,14 +106,14 @@ async function copyAllRecovery() {
             />
           </div>
           <button type="submit" :disabled="loading" class="w-full rounded-xl bg-sky-500 py-2.5 text-sm font-medium text-white hover:bg-sky-400 disabled:opacity-50">
-            {{ loading ? '验证中...' : '确认启用 2FA' }}
+            {{ loading ? L('验证中...', 'Verifying...') : L('确认启用 2FA', 'Confirm & Enable 2FA') }}
           </button>
         </form>
       </div>
 
       <div v-else class="space-y-4">
         <div class="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
-          请立即妥善保存以下一次性恢复码（仅展示这一次）。当手机丢失时可使用恢复码登录并重置 2FA。
+          {{ L('请立即妥善保存以下一次性恢复码（仅展示这一次）。当手机丢失时可使用恢复码登录并重置 2FA。', 'Save these one-time recovery codes now (shown only once). You can use them to sign in and reset 2FA if you lose your device.') }}
         </div>
         <div class="grid grid-cols-2 gap-2 rounded-xl bg-slate-950 p-3 font-mono text-xs text-emerald-300">
           <div v-for="rc in recoveryCodes" :key="rc" class="text-center py-1">{{ rc }}</div>
@@ -121,9 +122,9 @@ async function copyAllRecovery() {
           <button type="button" @click="copyAllRecovery" class="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 py-2 text-xs text-slate-200 hover:bg-slate-800">
             <Check v-if="copied" class="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
             <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{{ copied ? '已复制' : '复制全部恢复码' }}</span>
+            <span>{{ copied ? L('已复制', 'Copied') : L('复制全部恢复码', 'Copy All Recovery Codes') }}</span>
           </button>
-          <button type="button" @click="emit('close')" class="flex-1 rounded-xl bg-sky-500 py-2 text-xs font-medium text-white hover:bg-sky-400">我已保存</button>
+          <button type="button" @click="emit('close')" class="flex-1 rounded-xl bg-sky-500 py-2 text-xs font-medium text-white hover:bg-sky-400">{{ L('我已保存', 'I Saved Them') }}</button>
         </div>
       </div>
     </div>
