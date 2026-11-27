@@ -1,0 +1,57 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/', name: 'portal', component: () => import('@/views/PortalView.vue') },
+    { path: '/setup', name: 'setup', component: () => import('@/views/SetupView.vue') },
+    { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue') },
+    {
+      path: '/admin',
+      component: () => import('@/components/AppLayout.vue'),
+      meta: { requiresAdmin: true },
+      children: [
+        { path: '', redirect: '/admin/dashboard' },
+        { path: 'dashboard', name: 'admin-dashboard', component: () => import('@/views/admin/DashboardView.vue') },
+        { path: 'services', name: 'admin-services', component: () => import('@/views/admin/ServicesView.vue') },
+        { path: 'certificates', name: 'admin-certs', component: () => import('@/views/admin/CertificatesView.vue') },
+        { path: 'router', name: 'admin-router', component: () => import('@/views/admin/RouterView.vue') },
+        { path: 'nginx', name: 'admin-nginx', component: () => import('@/views/admin/NginxView.vue') },
+        { path: 'security', name: 'admin-security', component: () => import('@/views/admin/UsersSecurityView.vue') },
+        { path: 'settings', name: 'admin-settings', component: () => import('@/views/admin/SettingsView.vue') },
+        { path: 'audit', name: 'admin-audit', component: () => import('@/views/admin/AuditLogsView.vue') },
+      ],
+    },
+  ],
+})
+
+router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+  if (!auth.loaded) {
+    try {
+      await auth.refresh()
+    } catch {
+      // ignore network boot error
+    }
+  }
+
+  if (!auth.initialized && to.name !== 'setup') {
+    return { name: 'setup' }
+  }
+  if (auth.initialized && to.name === 'setup') {
+    return { name: 'portal' }
+  }
+
+  if (to.matched.some((r) => r.meta.requiresAdmin)) {
+    if (!auth.authenticated) {
+      return { name: 'login', query: { redirect: to.fullPath } }
+    }
+    if (!auth.isAdmin) {
+      return { name: 'portal' }
+    }
+  }
+  return true
+})
+
+export default router

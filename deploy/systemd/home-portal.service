@@ -1,0 +1,25 @@
+[Unit]
+Description=HomeLab Portal (家庭网络引导页与基础设施一体化平台)
+After=network-online.target nginx.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=homelab
+Group=homelab
+WorkingDirectory=/opt/home-portal
+ExecStart=/opt/home-portal/home-portal
+Restart=on-failure
+RestartSec=5
+Environment=HOMELAB_LISTEN_ADDR=:8080
+Environment=HOMELAB_DATA_DIR=/var/lib/home-portal
+Environment=HOMELAB_NGINX_CONF_DIR=/etc/nginx/conf.d
+Environment=HOMELAB_NGINX_STREAM_DIR=/etc/nginx/stream.d
+Environment=HOMELAB_NGINX_USE_SUDO=true
+Environment=HOMELAB_ADMIN_LAN_ONLY=true
+
+NoNewPrivileges=false
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

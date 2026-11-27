@@ -1,0 +1,41 @@
+services:
+  home-portal:
+    image: ${HOMELAB_IMAGE:-ghcr.io/starjoe/home-portal:latest}
+    container_name: home-portal
+    restart: unless-stopped
+    # 推荐使用 host 网络模式：
+    # 1. 新增 L4 TCP/UDP 转发或 L7 自定义监听端口时，无需修改 Compose 并重建容器
+    # 2. 容器内 Nginx 与 Go 后端可直接获取客户端真实局域网 IP（配合管理面 LAN 隔离）
+    # 如需改用 bridge 模式，请注释掉 network_mode: host 并取消下方 ports 注释
+    network_mode: host
+    # ports:
+    #   - "8080:8080"
+    #   - "8443:8443"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      HOMELAB_LISTEN_ADDR: ${HOMELAB_LISTEN_ADDR:-:8080}
+      HOMELAB_DATA_DIR: /data
+      HOMELAB_NGINX_CONF_DIR: /etc/nginx/conf.d
+      HOMELAB_NGINX_STREAM_DIR: /etc/nginx/stream.d
+      HOMELAB_ADMIN_LAN_ONLY: ${HOMELAB_ADMIN_LAN_ONLY:-true}
+      HOMELAB_ADMIN_ALLOW_CIDRS: ${HOMELAB_ADMIN_ALLOW_CIDRS:-127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
+      HOMELAB_ADMIN_DENY_STATUS: ${HOMELAB_ADMIN_DENY_STATUS:-403}
+      HOMELAB_COOKIE_SECURE: ${HOMELAB_COOKIE_SECURE:-false}
+      HOMELAB_TRUSTED_PROXIES: ${HOMELAB_TRUSTED_PROXIES:-127.0.0.1,::1}
+      # 生产环境建议在 .env 中显式指定 64 位 Hex 主密钥；留空则自动在 /data/master.key 生成持久化密钥
+      HOMELAB_MASTER_KEY: ${HOMELAB_MASTER_KEY:-}
+    volumes:
+      - ./data:/data
+      - ./nginx-conf/conf.d:/etc/nginx/conf.d
+      - ./nginx-conf/stream.d:/etc/nginx/stream.d
+    healthcheck:
+      test: ["CMD-SHELL", 'PORT="$${HOMELAB_LISTEN_ADDR##*:}"; curl -fsS "http://127.0.0.1:$${PORT:-8080}/api/public/lan-probe" >/dev/null || exit 1']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

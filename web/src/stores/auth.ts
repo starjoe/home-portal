@@ -1,0 +1,47 @@
+import { defineStore } from 'pinia'
+import { ref, computed } from 'vue'
+import { api, type User } from '@/api/client'
+
+export const useAuthStore = defineStore('auth', () => {
+  const loaded = ref(false)
+  const initialized = ref(true)
+  const authenticated = ref(false)
+  const pending2FA = ref(false)
+  const user = ref<User | null>(null)
+  const siteTitle = ref('家庭网络门户')
+  const isLAN = ref(true)
+
+  const isAdmin = computed(() => authenticated.value && user.value?.role === 'admin')
+
+  async function refresh() {
+    const status = await api.authStatus()
+    initialized.value = status.initialized
+    authenticated.value = status.authenticated
+    pending2FA.value = status.pending_2fa
+    user.value = status.user
+    siteTitle.value = status.site_title || '家庭网络门户'
+    isLAN.value = status.is_lan
+    loaded.value = true
+    return status
+  }
+
+  async function logout() {
+    await api.logout()
+    authenticated.value = false
+    pending2FA.value = false
+    user.value = null
+  }
+
+  return {
+    loaded,
+    initialized,
+    authenticated,
+    pending2FA,
+    user,
+    siteTitle,
+    isLAN,
+    isAdmin,
+    refresh,
+    logout,
+  }
+})

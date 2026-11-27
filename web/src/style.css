@@ -1,0 +1,430 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+
+  --brand-accent-light: #0284c7;
+  --brand-accent-dark: #38bdf8;
+  --brand-accent: var(--brand-accent-dark);
+
+  --scrollbar-thumb-light: #94a3b8;
+  --scrollbar-track-light: #f1f5f9;
+  --scrollbar-thumb-dark: #475569;
+  --scrollbar-track-dark: #0f172a;
+  --scrollbar-thumb: var(--scrollbar-thumb-dark);
+  --scrollbar-track: var(--scrollbar-track-dark);
+
+  --autofill-bg-light: #f8fafc;
+  --autofill-text-light: #0f172a;
+  --autofill-ring-light: #0284c7;
+  --autofill-bg-dark: #020617;
+  --autofill-text-dark: #f1f5f9;
+  --autofill-ring-dark: #38bdf8;
+  --autofill-bg: var(--autofill-bg-dark);
+  --autofill-text: var(--autofill-text-dark);
+  --autofill-ring: var(--autofill-ring-dark);
+
+  --field-error-color: #fda4af;
+  --field-error-border: #f43f5e;
+  --field-valid-border: #10b981;
+
+  accent-color: var(--brand-accent);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: thin;
+}
+
+:root[data-color-scheme="light"] {
+  color-scheme: light;
+  --brand-accent: var(--brand-accent-light);
+  --scrollbar-thumb: var(--scrollbar-thumb-light);
+  --scrollbar-track: var(--scrollbar-track-light);
+  --autofill-bg: var(--autofill-bg-light);
+  --autofill-text: var(--autofill-text-light);
+  --autofill-ring: var(--autofill-ring-light);
+  --field-error-color: #be123c;
+}
+
+@supports (color: light-dark(white, black)) {
+  :root {
+    --brand-accent: light-dark(var(--brand-accent-light), var(--brand-accent-dark));
+    --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
+    --scrollbar-track: light-dark(var(--scrollbar-track-light), var(--scrollbar-track-dark));
+    --autofill-bg: light-dark(var(--autofill-bg-light), var(--autofill-bg-dark));
+    --autofill-text: light-dark(var(--autofill-text-light), var(--autofill-text-dark));
+    --autofill-ring: light-dark(var(--autofill-ring-light), var(--autofill-ring-dark));
+  }
+}
+
+/* 老版本 WebKit 滚动条回退（严格放在 @supports not 内并重置 scrollbar-width） */
+@supports not (scrollbar-color: auto) {
+  :root,
+  .mwg-scroller,
+  .mwg-table-wrap {
+    scrollbar-width: auto;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+}
+
+@layer base {
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  /* 现代 :autofill + :-webkit-autofill 暗色适配与非纯色指示环 */
+  :is(input, textarea, select):is(:autofill, :-webkit-autofill) {
+    box-shadow:
+      inset 0 0 0 2px var(--autofill-ring),
+      inset 0 0 0 100vmax var(--autofill-bg);
+    -webkit-text-fill-color: var(--autofill-text);
+    caret-color: var(--autofill-text);
+    border-color: var(--autofill-ring);
+  }
+
+  :is(input, textarea, select):is(:autofill, :-webkit-autofill):focus-visible {
+    outline: 2px solid var(--brand-accent);
+    outline-offset: 2px;
+  }
+
+  /* 仅在用户交互后显现表单校验状态（含老浏览器回退类） */
+  :is(input, select, textarea):is(:user-invalid, .user-invalid-fallback) {
+    border-color: var(--field-error-border);
+  }
+
+  :is(input, select, textarea):user-valid {
+    border-color: rgba(16, 185, 129, 0.45);
+  }
+}
+
+.mwg-field-error {
+  display: none;
+  color: var(--field-error-color);
+  font-size: 0.75rem;
+  margin-top: 0.25rem;
+}
+
+:is(input, select, textarea):is(:user-invalid, .user-invalid-fallback) ~ .mwg-field-error {
+  display: block;
+}
+
+/* 屏幕阅读器隐藏类 */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* 键盘跳至主内容链接 */
+.skip-link {
+  position: fixed;
+  inset-block-start: -100%;
+  inset-inline-start: 1rem;
+  z-index: 100;
+  padding: 0.5rem 1rem;
+  border-radius: 0.75rem;
+  background: #0ea5e9;
+  color: #ffffff;
+  font-size: 0.75rem;
+  font-weight: 600;
+  transition: inset-block-start 0.15s ease;
+}
+
+.skip-link:focus {
+  inset-block-start: 1rem;
+}
+
+/* 原生 <dialog> 顶层弹窗、防背景滚动与进出场过渡 */
+dialog.mwg-dialog {
+  margin: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  max-inline-size: calc(100vw - 2rem);
+  max-block-size: calc(100dvh - 2rem);
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.22s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.mwg-dialog {
+    transform: translateY(6px) scale(0.97);
+  }
+}
+
+dialog.mwg-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.mwg-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.mwg-dialog::backdrop {
+  background-color: rgba(2, 6, 23, 0);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+  transition-property: background-color, display, overlay;
+  transition-duration: 0.22s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+:is(dialog.mwg-dialog[open], [popover].mwg-popover:is(:popover-open, .\:popover-open)):where(:not([data-closing])) {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateY(0) scale(1);
+
+    @starting-style {
+      transform: translateY(6px) scale(0.97);
+    }
+  }
+}
+
+dialog.mwg-dialog[open]:where(:not([data-closing]))::backdrop {
+  background-color: rgba(2, 6, 23, 0.75);
+
+  @starting-style {
+    background-color: rgba(2, 6, 23, 0);
+  }
+}
+
+/* 原生 Popover + CSS Anchor Positioning 边缘自适应翻转 */
+[popover].mwg-popover {
+  padding: 0;
+  color: inherit;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.18s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [popover].mwg-popover {
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+@supports not selector(:popover-open) {
+  [popover].mwg-popover:not(.\:popover-open) {
+    display: none;
+  }
+}
+
+@supports (position-area: block-end) {
+  [popover].mwg-popover {
+    inset: auto;
+    margin: 0.5rem 0 0 0;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    max-block-size: calc(100dvh - 5rem);
+    overflow-y: auto;
+  }
+}
+
+@supports not (position-area: block-end) {
+  [popover].mwg-popover {
+    position: fixed;
+    inset-block-start: 4.5rem;
+    inset-inline-end: 1rem;
+    inset-inline-start: auto;
+    inset-block-end: auto;
+    margin: 0;
+    max-inline-size: calc(100vw - 2rem);
+    max-block-size: calc(100dvh - 5.5rem);
+    overflow-y: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.mwg-dialog,
+  dialog.mwg-dialog::backdrop,
+  [popover].mwg-popover {
+    transition-duration: 0.1s;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
+/* 原生 <details> 手风琴平滑展开与标记旋转 */
+details.mwg-details > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+details.mwg-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.mwg-details > summary .mwg-chevron {
+  transition: rotate 0.2s ease;
+  rotate: 0deg;
+}
+
+details.mwg-details[open] > summary .mwg-chevron {
+  rotate: 180deg;
+}
+
+details.mwg-details::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+details.mwg-details:not([open])::details-content {
+  block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  details.mwg-details::details-content {
+    transition: block-size, content-visibility, display;
+    transition-duration: 0.24s;
+    transition-timing-function: ease-in-out;
+    transition-behavior: allow-discrete;
+  }
+}
+
+/* 响应式表格容器与粘性表头 */
+.mwg-table-wrap {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: thin;
+}
+
+.mwg-table-wrap table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+}
+
+.mwg-table-wrap thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background-color: rgba(15, 23, 42, 0.96);
+  backdrop-filter: blur(8px);
+}
+
+/* 基于容器尺寸的引导页卡片微调 */
+.service-card-shell {
+  container-type: inline-size;
+}
+
+@container (max-width: 240px) {
+  .service-card-shell .service-card-channel-badge {
+    display: none;
+  }
+}
+
+/* 搜索引擎选择浮层：与 trigger 左对齐向下展开，支持边缘翻转与无 Anchor 回退 */
+[popover].mwg-engine-popover {
+  padding: 0;
+  color: inherit;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.16s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [popover].mwg-engine-popover {
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+[popover].mwg-engine-popover:is(:popover-open, .\:popover-open):where(:not([data-closing])) {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateY(0) scale(1);
+
+    @starting-style {
+      transform: translateY(-4px) scale(0.98);
+    }
+  }
+}
+
+@supports not selector(:popover-open) {
+  [popover].mwg-engine-popover:not(.\:popover-open) {
+    display: none;
+  }
+}
+
+@supports (position-area: block-end) {
+  [popover].mwg-engine-popover {
+    inset: auto;
+    margin: 0.5rem 0 0 0;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    max-block-size: calc(100dvh - 8rem);
+    overflow-y: auto;
+  }
+}
+
+@supports not (position-area: block-end) {
+  [popover].mwg-engine-popover {
+    position: fixed;
+    inset-block-start: auto;
+    inset-block-end: 1.5rem;
+    inset-inline: 1rem;
+    margin: 0 auto;
+    max-inline-size: min(22rem, calc(100vw - 2rem));
+    max-block-size: calc(100dvh - 6rem);
+    overflow-y: auto;
+  }
+}
+
+.portal-wallpaper-text-shadow {
+  text-shadow: 0 2px 14px rgba(2, 6, 23, 0.45);
+}

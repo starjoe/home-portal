@@ -1,0 +1,312 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"homelab-portal/internal/config"
+)
+
+// Store 封装 SQLite 数据库连接及所有业务仓储方法
+type Store struct {
+	db *sql.DB
+}
+
+// Open 打开 SQLite 数据库（启用 WAL 模式与外键约束）并自动执行建表迁移
+func Open(dbPath string, defaults *config.Config) (*Store, error) {
+	dsn := dbPath
+	if dsn != ":memory:" && !strings.HasPrefix(dsn, "file:") {
+		dsn = fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)", dbPath)
+	}
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("打开 SQLite 数据库失败: %w", err)
+	}
+	// SQLite 单写多读下限制最大连接数为 1 可避免并发写锁冲突
+	db.SetMaxOpenConns(1)
+	db.SetConnMaxLifetime(time.Hour)
+
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("连接 SQLite 失败: %w", err)
+	}
+
+	// 显式确保 PRAGMA 生效（包括 :memory: 测试库）
+	pragmas := []string{
+		"PRAGMA foreign_keys = ON;",
+		"PRAGMA busy_timeout = 5000;",
+	}
+	if dbPath != ":memory:" {
+		pragmas = append(pragmas, "PRAGMA journal_mode = WAL;", "PRAGMA synchronous = NORMAL;")
+	}
+	for _, p := range pragmas {
+		if _, err := db.Exec(p); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("执行 SQLite PRAGMA (%s) 失败: %w", p, err)
+		}
+	}
+
+	s := &Store{db: db}
+	if err := s.migrate(context.Background(), defaults); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// Close 关闭数据库连接
+func (s *Store) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+func (s *Store) migrate(ctx context.Context, defaults *config.Config) error {
+	ddl := `
+CREATE TABLE IF NOT EXISTS users (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	username TEXT NOT NULL UNIQUE,
+	display_name TEXT NOT NULL DEFAULT '',
+	password_hash TEXT NOT NULL,
+	role TEXT NOT NULL DEFAULT 'member',
+	totp_secret_enc TEXT NOT NULL DEFAULT '',
+	totp_enabled INTEGER NOT NULL DEFAULT 0,
+	recovery_codes_json TEXT NOT NULL DEFAULT '[]',
+	enabled INTEGER NOT NULL DEFAULT 1,
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+	token_hash TEXT PRIMARY KEY,
+	user_id INTEGER NOT NULL,
+	pending_2fa INTEGER NOT NULL DEFAULT 0,
+	client_ip TEXT NOT NULL DEFAULT '',
+	user_agent TEXT NOT NULL DEFAULT '',
+	expires_at DATETIME NOT NULL,
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+
+CREATE TABLE IF NOT EXISTS system_settings (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	site_title TEXT NOT NULL DEFAULT '家庭网络门户',
+	ddns_domain TEXT NOT NULL DEFAULT '',
+	default_wan_https_port INTEGER NOT NULL DEFAULT 8443,
+	host_lan_ip TEXT NOT NULL DEFAULT '',
+	lan_probe_enabled INTEGER NOT NULL DEFAULT 1,
+	admin_lan_only INTEGER NOT NULL DEFAULT 1,
+	admin_allow_cidrs TEXT NOT NULL DEFAULT '',
+	admin_deny_status INTEGER NOT NULL DEFAULT 403,
+	acme_email TEXT NOT NULL DEFAULT '',
+	acme_ca TEXT NOT NULL DEFAULT 'letsencrypt',
+	default_dns_credential_id INTEGER NOT NULL DEFAULT 0,
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS dns_credentials (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL,
+	provider TEXT NOT NULL,
+	config_enc TEXT NOT NULL,
+	config_masked_json TEXT NOT NULL DEFAULT '{}',
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS certificates (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL,
+	domains_json TEXT NOT NULL,
+	dns_credential_id INTEGER NOT NULL DEFAULT 0,
+	ca_provider TEXT NOT NULL DEFAULT 'letsencrypt',
+	cert_path TEXT NOT NULL DEFAULT '',
+	key_path TEXT NOT NULL DEFAULT '',
+	issuer TEXT NOT NULL DEFAULT '',
+	expires_at DATETIME,
+	auto_renew INTEGER NOT NULL DEFAULT 1,
+	status TEXT NOT NULL DEFAULT 'pending',
+	last_error TEXT NOT NULL DEFAULT '',
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS router_configs (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL,
+	type TEXT NOT NULL DEFAULT 'opnsense',
+	endpoint TEXT NOT NULL,
+	auth_enc TEXT NOT NULL,
+	auth_masked TEXT NOT NULL DEFAULT '',
+	wan_interface TEXT NOT NULL DEFAULT 'wan',
+	insecure_skip_verify INTEGER NOT NULL DEFAULT 0,
+	enabled INTEGER NOT NULL DEFAULT 1,
+	is_default INTEGER NOT NULL DEFAULT 0,
+	last_sync_at DATETIME,
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS services (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL,
+	group_name TEXT NOT NULL DEFAULT '常用服务',
+	description TEXT NOT NULL DEFAULT '',
+	icon TEXT NOT NULL DEFAULT 'globe',
+	sort_order INTEGER NOT NULL DEFAULT 100,
+	visibility TEXT NOT NULL DEFAULT 'member',
+	lan_url TEXT NOT NULL DEFAULT '',
+	external_url TEXT NOT NULL DEFAULT '',
+	expose_wan INTEGER NOT NULL DEFAULT 0,
+	protocol TEXT NOT NULL DEFAULT 'l7',
+	l4_proto TEXT NOT NULL DEFAULT 'tcp',
+	l4_direct_forward INTEGER NOT NULL DEFAULT 0,
+	domain TEXT NOT NULL DEFAULT '',
+	wan_port INTEGER NOT NULL DEFAULT 8443,
+	listen_port INTEGER NOT NULL DEFAULT 8443,
+	upstream_host TEXT NOT NULL DEFAULT '',
+	upstream_port INTEGER NOT NULL DEFAULT 0,
+	upstream_scheme TEXT NOT NULL DEFAULT 'http',
+	extra_ports_json TEXT NOT NULL DEFAULT '[]',
+	path_routes_json TEXT NOT NULL DEFAULT '[]',
+	cert_id INTEGER NOT NULL DEFAULT 0,
+	force_https INTEGER NOT NULL DEFAULT 1,
+	websocket_enabled INTEGER NOT NULL DEFAULT 1,
+	real_ip_enabled INTEGER NOT NULL DEFAULT 1,
+	client_max_body_size TEXT NOT NULL DEFAULT '100m',
+	custom_nginx_config TEXT NOT NULL DEFAULT '',
+	router_id INTEGER NOT NULL DEFAULT 0,
+	status TEXT NOT NULL DEFAULT 'draft',
+	last_error TEXT NOT NULL DEFAULT '',
+	health_status TEXT NOT NULL DEFAULT 'unknown',
+	health_latency_ms INTEGER NOT NULL DEFAULT 0,
+	health_checked_at DATETIME,
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_services_expose_port ON services(expose_wan, router_id, wan_port);
+
+CREATE TABLE IF NOT EXISTS managed_rules (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	router_id INTEGER NOT NULL,
+	wan_port INTEGER NOT NULL,
+	proto TEXT NOT NULL,
+	target_ip TEXT NOT NULL,
+	target_port INTEGER NOT NULL,
+	dnat_rule_id TEXT NOT NULL DEFAULT '',
+	filter_rule_id TEXT NOT NULL DEFAULT '',
+	description TEXT NOT NULL DEFAULT '',
+	sync_status TEXT NOT NULL DEFAULT 'synced',
+	last_checked_at DATETIME,
+	last_error TEXT NOT NULL DEFAULT '',
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	UNIQUE(router_id, proto, wan_port)
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	user_id INTEGER NOT NULL DEFAULT 0,
+	username TEXT NOT NULL DEFAULT '',
+	action TEXT NOT NULL,
+	target_type TEXT NOT NULL DEFAULT '',
+	target_id TEXT NOT NULL DEFAULT '',
+	client_ip TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'success',
+	detail_json TEXT NOT NULL DEFAULT '{}',
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON audit_logs(action);
+
+CREATE TABLE IF NOT EXISTS user_portal_prefs (
+	user_id INTEGER PRIMARY KEY,
+	data_json TEXT NOT NULL DEFAULT '{}',
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+`
+	if _, err := s.db.ExecContext(ctx, ddl); err != nil {
+		return fmt.Errorf("执行数据库迁移失败: %w", err)
+	}
+
+	// 平滑升级已有 SQLite 数据库：补齐新增列 external_url / extra_ports_json
+	if err := s.ensureColumn(ctx, "services", "external_url", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return fmt.Errorf("升级 services 表结构失败: %w", err)
+	}
+	if err := s.ensureColumn(ctx, "services", "extra_ports_json", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+		return fmt.Errorf("升级 services 表 extra_ports_json 字段失败: %w", err)
+	}
+	if err := s.ensureColumn(ctx, "services", "l4_direct_forward", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return fmt.Errorf("升级 services 表 l4_direct_forward 字段失败: %w", err)
+	}
+	if err := s.ensureColumn(ctx, "services", "path_routes_json", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+		return fmt.Errorf("升级 services 表 path_routes_json 字段失败: %w", err)
+	}
+
+	adminLANOnly := true
+	allowCIDRs := "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+	denyStatus := 403
+	if defaults != nil {
+		adminLANOnly = defaults.AdminLANOnly
+		if len(defaults.AdminAllowCIDRs) > 0 {
+			allowCIDRs = strings.Join(defaults.AdminAllowCIDRs, ",")
+		}
+		if defaults.AdminDenyStatus == 404 {
+			denyStatus = 404
+		}
+	}
+
+	_, err := s.db.ExecContext(ctx, `
+INSERT OR IGNORE INTO system_settings (
+	id, site_title, ddns_domain, default_wan_https_port, host_lan_ip,
+	lan_probe_enabled, admin_lan_only, admin_allow_cidrs, admin_deny_status,
+	acme_email, acme_ca, default_dns_credential_id
+) VALUES (1, '家庭网络门户', '', 8443, '', 1, ?, ?, ?, '', 'letsencrypt', 0);
+`, boolToInt(adminLANOnly), allowCIDRs, denyStatus)
+	if err != nil {
+		return fmt.Errorf("初始化默认系统设置失败: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) ensureColumn(ctx context.Context, table, column, defExpr string) error {
+	rows, err := s.db.QueryContext(ctx, "PRAGMA table_info("+table+")")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, defExpr))
+	return err
+}
+
+func boolToInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}

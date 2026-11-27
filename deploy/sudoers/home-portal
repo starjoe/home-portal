@@ -1,0 +1,2 @@
+# 最小权限 sudoers 授权：允许 homelab 用户免密执行 nginx -t 与 nginx -s reload
+homelab ALL=(root) NOPASSWD: /usr/sbin/nginx -t, /usr/sbin/nginx -s reload

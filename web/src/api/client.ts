@@ -1,0 +1,388 @@
+export interface User {
+  id: number
+  username: string
+  display_name: string
+  role: 'admin' | 'member'
+  totp_enabled: boolean
+  enabled: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface AuthStatus {
+  initialized: boolean
+  authenticated: boolean
+  pending_2fa: boolean
+  user: User | null
+  site_title: string
+  is_lan: boolean
+}
+
+export interface ServicePortMapping {
+  label?: string
+  proto: 'tcp' | 'udp' | 'tcp/udp'
+  wan_port: number
+  listen_port?: number
+  upstream_host?: string
+  upstream_port: number
+}
+
+export interface ServicePathRoute {
+  label?: string
+  path: string
+  match_type?: 'prefix' | 'exact' | 'prefer_prefix'
+  upstream_scheme?: '' | 'http' | 'https'
+  upstream_host?: string
+  upstream_port: number
+  strip_prefix?: boolean
+  websocket_enabled: boolean
+  read_timeout_sec?: number
+}
+
+export interface PortalService {
+  id: number
+  name: string
+  group_name: string
+  description: string
+  icon: string
+  favicon_url: string
+  sort_order: number
+  visibility: 'public' | 'member' | 'admin'
+  lan_url: string
+  external_url: string
+  wan_url: string
+  expose_wan: boolean
+  protocol: 'l7' | 'l4'
+  l4_proto: 'tcp' | 'udp' | 'tcp/udp'
+  l4_direct_forward?: boolean
+  extra_ports?: ServicePortMapping[]
+  status: string
+  health_status: 'unknown' | 'online' | 'offline'
+  health_latency_ms: number
+}
+
+export interface ServicePreviewMeta {
+  title: string
+  description: string
+  theme_color: string
+  og_image: string
+  can_embed: boolean
+  status_code: number
+  target_url: string
+}
+
+export interface BingWallpaperItem {
+  idx: number
+  startdate: string
+  title: string
+  copyright: string
+  image_url: string
+}
+
+export interface SiteMetaResult {
+  title: string
+  description: string
+  url: string
+}
+
+export interface PersonalPrefsResponse {
+  has_data: boolean
+  data: any
+  updated_at: string | null
+}
+
+export interface ServiceModel {
+  id: number
+  name: string
+  group_name: string
+  description: string
+  icon: string
+  sort_order: number
+  visibility: 'public' | 'member' | 'admin'
+  lan_url: string
+  external_url: string
+  expose_wan: boolean
+  protocol: 'l7' | 'l4'
+  l4_proto: 'tcp' | 'udp' | 'tcp/udp'
+  l4_direct_forward?: boolean
+  domain: string
+  wan_port: number
+  listen_port: number
+  upstream_host: string
+  upstream_port: number
+  upstream_scheme: 'http' | 'https'
+  extra_ports?: ServicePortMapping[]
+  path_routes?: ServicePathRoute[]
+  cert_id: number
+  force_https: boolean
+  websocket_enabled: boolean
+  real_ip_enabled: boolean
+  client_max_body_size: string
+  custom_nginx_config: string
+  router_id: number
+  status: 'draft' | 'running' | 'disabled' | 'error' | 'drift'
+  last_error: string
+  health_status: 'unknown' | 'online' | 'offline'
+  health_latency_ms: number
+  health_checked_at?: string | null
+  auto_issue_cert?: boolean
+}
+
+export interface SystemSettings {
+  site_title: string
+  ddns_domain: string
+  default_wan_https_port: number
+  host_lan_ip: string
+  lan_probe_enabled: boolean
+  admin_lan_only: boolean
+  admin_allow_cidrs: string
+  admin_deny_status: number
+  acme_email: string
+  acme_ca: string
+  default_dns_credential_id: number
+}
+
+export interface DNSProviderField {
+  env_key: string
+  label: string
+  placeholder: string
+  secret: boolean
+  required: boolean
+}
+
+export interface DNSProviderMeta {
+  code: string
+  display_name: string
+  description: string
+  fields: DNSProviderField[]
+}
+
+export interface DNSCredential {
+  id: number
+  name: string
+  provider: string
+  config_masked: Record<string, string>
+  created_at: string
+}
+
+export interface Certificate {
+  id: number
+  name: string
+  domains: string[]
+  dns_credential_id: number
+  ca_provider: string
+  cert_path: string
+  key_path: string
+  issuer: string
+  expires_at: string | null
+  auto_renew: boolean
+  status: string
+  last_error: string
+  created_at: string
+}
+
+export interface RouterConfig {
+  id: number
+  name: string
+  type: 'opnsense' | 'openwrt'
+  endpoint: string
+  auth_masked: string
+  wan_interface: string
+  insecure_skip_verify: boolean
+  enabled: boolean
+  is_default: boolean
+  last_sync_at: string | null
+}
+
+export interface ManagedRule {
+  id: number
+  router_id: number
+  wan_port: number
+  proto: string
+  target_ip: string
+  target_port: number
+  dnat_rule_id: string
+  filter_rule_id: string
+  description: string
+  sync_status: string
+  last_checked_at: string | null
+  last_error: string
+}
+
+export interface RemotePortForward {
+  kind: string
+  uuid: string
+  enabled: boolean
+  interface: string
+  proto: string
+  wan_port: number
+  wan_port_text?: string
+  target_ip: string
+  target_port: number
+  target_port_text?: string
+  description: string
+  managed: boolean
+}
+
+export interface DriftItem {
+  kind: string
+  rule_id?: number
+  remote_uuid?: string
+  remote_kind?: string
+  wan_port: number
+  proto: string
+  local_target: string
+  remote_target: string
+  description: string
+  reason: string
+}
+
+export interface DriftReport {
+  router_id: number
+  router_name: string
+  checked_at: string
+  items: DriftItem[]
+}
+
+export interface NginxConfigFile {
+  layer: 'l7' | 'l4'
+  name: string
+  path: string
+  content: string
+}
+
+export interface AuditLog {
+  id: number
+  user_id: number
+  username: string
+  action: string
+  target_type: string
+  target_id: string
+  client_ip: string
+  status: 'success' | 'failed'
+  detail_json: string
+  created_at: string
+}
+
+export class ApiError extends Error {
+  status: number
+  data: any
+  constructor(message: string, status: number, data?: any) {
+    super(message)
+    this.status = status
+    this.data = data
+  }
+}
+
+async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    ...(options.headers as Record<string, string> || {}),
+  }
+  if (options.body && !(options.body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json'
+  }
+  const resp = await fetch(url, {
+    credentials: 'include',
+    ...options,
+    headers,
+  })
+  const text = await resp.text()
+  let data: any = {}
+  try {
+    data = text ? JSON.parse(text) : {}
+  } catch {
+    data = { error: text }
+  }
+  if (!resp.ok) {
+    throw new ApiError(data?.error || `请求失败 (${resp.status})`, resp.status, data)
+  }
+  return data as T
+}
+
+export const api = {
+  // 认证与 2FA
+  authStatus: () => request<AuthStatus>('/api/auth/status'),
+  setup: (payload: any) => request<{ user: User }>('/api/auth/setup', { method: 'POST', body: JSON.stringify(payload) }),
+  login: (payload: { username: string; password: string }) =>
+    request<{ require_2fa: boolean; user?: User }>('/api/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
+  verify2FA: (code: string) =>
+    request<{ user: User; used_recovery: boolean }>('/api/auth/verify-2fa', { method: 'POST', body: JSON.stringify({ code }) }),
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  changePassword: (old_password: string, new_password: string) =>
+    request<{ ok: boolean }>('/api/auth/password', { method: 'POST', body: JSON.stringify({ old_password, new_password }) }),
+  setup2FA: () => request<{ secret: string; otpauth_url: string }>('/api/auth/2fa/setup', { method: 'POST' }),
+  confirm2FA: (code: string) =>
+    request<{ totp_enabled: boolean; recovery_codes: string[] }>('/api/auth/2fa/confirm', { method: 'POST', body: JSON.stringify({ code }) }),
+  disable2FA: (password: string) =>
+    request<{ totp_enabled: boolean }>('/api/auth/2fa/disable', { method: 'POST', body: JSON.stringify({ password }) }),
+
+  // 前台引导页
+  lanProbe: () => request<{ ok: boolean; is_lan: boolean; client_ip: string }>('/api/public/lan-probe'),
+  portalServices: () => request<{ site_title: string; ddns_domain: string; services: PortalService[] }>('/api/portal/services'),
+  portalServicePreview: (id: number) => request<ServicePreviewMeta>(`/api/portal/services/${id}/preview`),
+  portalBingWallpapers: () => request<{ items: BingWallpaperItem[]; offline?: boolean; error?: string }>('/api/portal/wallpaper/bing'),
+  portalSiteMeta: (url: string) => request<SiteMetaResult>(`/api/portal/site-meta?url=${encodeURIComponent(url)}`),
+  getPortalPrefs: () => request<PersonalPrefsResponse>('/api/portal/prefs'),
+  savePortalPrefs: (data: unknown) =>
+    request<{ ok: boolean; updated_at: string }>('/api/portal/prefs', { method: 'PUT', body: JSON.stringify(data) }),
+
+  // 管理面
+  dashboard: () => request<{ stats: any; recent_audits: AuditLog[] }>('/api/admin/dashboard'),
+  getSettings: () => request<{ settings: SystemSettings }>('/api/admin/settings'),
+  saveSettings: (s: SystemSettings) => request<{ settings: SystemSettings }>('/api/admin/settings', { method: 'PUT', body: JSON.stringify(s) }),
+
+  listServices: () => request<{ services: ServiceModel[] }>('/api/admin/services'),
+  createService: (s: Partial<ServiceModel>) => request<{ service: ServiceModel }>('/api/admin/services', { method: 'POST', body: JSON.stringify(s) }),
+  updateService: (id: number, s: Partial<ServiceModel>) => request<{ service: ServiceModel }>(`/api/admin/services/${id}`, { method: 'PUT', body: JSON.stringify(s) }),
+  disableServiceWAN: (id: number) => request<{ service: ServiceModel; warning?: string }>(`/api/admin/services/${id}/disable-wan`, { method: 'POST' }),
+  deleteService: (id: number) => request<{ ok: boolean }>(`/api/admin/services/${id}`, { method: 'DELETE' }),
+  previewNginx: (s: Partial<ServiceModel>) => request<{ config: string }>('/api/admin/services/preview-nginx', { method: 'POST', body: JSON.stringify(s) }),
+  checkServiceHealth: (id: number) => request<{ health_status: string; health_latency_ms: number }>(`/api/admin/services/${id}/health-check`, { method: 'POST' }),
+
+  listDNSProviders: () => request<{ providers: DNSProviderMeta[] }>('/api/admin/dns-providers'),
+  listDNSCredentials: () => request<{ credentials: DNSCredential[] }>('/api/admin/dns-credentials'),
+  createDNSCredential: (payload: { name: string; provider: string; config: Record<string, string> }) =>
+    request<{ credential: DNSCredential }>('/api/admin/dns-credentials', { method: 'POST', body: JSON.stringify(payload) }),
+  testDNSCredentialDraft: (payload: { provider: string; config: Record<string, string> }) =>
+    request<{ ok: boolean; message: string; domains?: string[] }>('/api/admin/dns-credentials/test', { method: 'POST', body: JSON.stringify(payload) }),
+  testDNSCredential: (id: number) =>
+    request<{ ok: boolean; message: string; domains?: string[] }>(`/api/admin/dns-credentials/${id}/test`, { method: 'POST' }),
+  deleteDNSCredential: (id: number) => request<{ ok: boolean }>(`/api/admin/dns-credentials/${id}`, { method: 'DELETE' }),
+
+  listCertificates: () => request<{ certificates: Certificate[] }>('/api/admin/certificates'),
+  issueCertificate: (payload: { name: string; domains: string[]; dns_credential_id: number; email?: string; ca_provider?: string; auto_renew: boolean }) =>
+    request<{ certificate: Certificate }>('/api/admin/certificates', { method: 'POST', body: JSON.stringify(payload) }),
+  renewCertificate: (id: number) => request<{ certificate: Certificate }>(`/api/admin/certificates/${id}/renew`, { method: 'POST' }),
+  deleteCertificate: (id: number) => request<{ ok: boolean }>(`/api/admin/certificates/${id}`, { method: 'DELETE' }),
+
+  listRouters: () => request<{ routers: RouterConfig[] }>('/api/admin/routers'),
+  saveRouter: (payload: any) => request<{ router: RouterConfig }>('/api/admin/routers', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteRouter: (id: number) => request<{ ok: boolean }>(`/api/admin/routers/${id}`, { method: 'DELETE' }),
+  testRouter: (id: number) => request<{ ok: boolean; message: string }>(`/api/admin/routers/${id}/test`, { method: 'POST' }),
+  listManagedRules: (routerId = 0) => request<{ rules: ManagedRule[] }>(`/api/admin/routers/managed-rules?router_id=${routerId}`),
+  listRouterPortForwards: (routerId: number) =>
+    request<{ router_id: number; router_name: string; rules: RemotePortForward[]; managed_count: number; external_count: number }>(`/api/admin/routers/${routerId}/port-forwards`),
+  deleteRouterPortForward: (routerId: number, uuid: string) =>
+    request<{ ok: boolean }>(`/api/admin/routers/${routerId}/port-forwards/${encodeURIComponent(uuid)}`, { method: 'DELETE' }),
+  detectDrift: (id: number) => request<DriftReport>(`/api/admin/routers/${id}/drift`, { method: 'POST' }),
+  reconcileDrift: (id: number) => request<DriftReport>(`/api/admin/routers/${id}/reconcile`, { method: 'POST' }),
+
+  nginxConfigs: () => request<{ dry_run: boolean; files: NginxConfigFile[] }>('/api/admin/nginx/configs'),
+  nginxTest: () => request<{ ok: boolean; output: string }>('/api/admin/nginx/test', { method: 'POST' }),
+  nginxReload: () => request<{ ok: boolean; output: string }>('/api/admin/nginx/reload', { method: 'POST' }),
+
+  listUsers: () => request<{ users: User[] }>('/api/admin/users'),
+  createUser: (payload: any) => request<{ user: User }>('/api/admin/users', { method: 'POST', body: JSON.stringify(payload) }),
+  updateUser: (id: number, payload: any) => request<{ user: User }>(`/api/admin/users/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteUser: (id: number) => request<{ ok: boolean }>(`/api/admin/users/${id}`, { method: 'DELETE' }),
+
+  listAuditLogs: (params: { action?: string; status?: string; keyword?: string; page?: number; page_size?: number }) => {
+    const q = new URLSearchParams()
+    if (params.action) q.set('action', params.action)
+    if (params.status) q.set('status', params.status)
+    if (params.keyword) q.set('keyword', params.keyword)
+    if (params.page) q.set('page', String(params.page))
+    if (params.page_size) q.set('page_size', String(params.page_size))
+    return request<{ logs: AuditLog[]; total: number }>(`/api/admin/audit-logs?${q.toString()}`)
+  },
+}

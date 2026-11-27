@@ -1,0 +1,26 @@
+# 编译与运行时产物
+/bin/
+/dist/
+/data/
+/nginx-conf/
+*.db
+*.db-wal
+*.db-shm
+*.key
+*.pem
+*.exe
+/home-portal
+.env
+
+# 前端构建与依赖
+web/node_modules/
+web/.vite/
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+
+# 编辑器与系统文件
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

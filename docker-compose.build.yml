@@ -1,0 +1,6 @@
+services:
+  home-portal:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: home-portal:local

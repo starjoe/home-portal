@@ -1,0 +1,129 @@
+<script setup lang="ts">
+import { ref, computed } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import {
+  LayoutDashboard, Layers, ShieldCheck, Router as RouterIcon, FileCode2,
+  Users, Settings, ScrollText, Home, LogOut, Menu, X
+} from 'lucide-vue-next'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
+const mobileOpen = ref(false)
+
+const navItems = computed(() => [
+  { to: '/admin/dashboard', label: '概览仪表盘', icon: LayoutDashboard },
+  { to: '/admin/services', label: '应用与编排中心', icon: Layers },
+  { to: '/admin/certificates', label: 'SSL 证书与 DNS', icon: ShieldCheck },
+  { to: '/admin/router', label: '路由联动与对账', icon: RouterIcon },
+  { to: '/admin/nginx', label: '托管 Nginx', icon: FileCode2 },
+  { to: '/admin/security', label: '用户与 2FA 安全', icon: Users },
+  { to: '/admin/settings', label: '全局系统设置', icon: Settings },
+  { to: '/admin/audit', label: '安全审计日志', icon: ScrollText },
+])
+
+async function handleLogout() {
+  await auth.logout()
+  router.push('/login')
+}
+</script>
+
+<template>
+  <div class="min-h-screen bg-slate-950 text-slate-100 flex">
+    <a href="#admin-main-content" class="skip-link">跳至主内容</a>
+
+    <!-- 侧边栏（桌面端） -->
+    <aside class="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-800/80 bg-slate-900/60 backdrop-blur">
+      <div class="flex h-16 items-center gap-3 px-5 border-b border-slate-800/80">
+        <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/20 text-sky-400 font-bold">HL</div>
+        <div class="min-w-0">
+          <div class="truncate text-sm font-semibold">{{ auth.siteTitle }}</div>
+          <div class="text-[11px] text-slate-400">基础设施控制面</div>
+        </div>
+      </div>
+
+      <nav aria-label="后台主导航" class="flex-1 space-y-1 p-3 overflow-y-auto">
+        <RouterLink
+          v-for="item in navItems"
+          :key="item.to"
+          :to="item.to"
+          :aria-current="route.path === item.to ? 'page' : undefined"
+          :class="[
+            'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition',
+            route.path === item.to
+              ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+              : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100 border border-transparent'
+          ]"
+        >
+          <component :is="item.icon" class="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{{ item.label }}</span>
+        </RouterLink>
+      </nav>
+
+      <div class="border-t border-slate-800/80 p-3 space-y-2">
+        <RouterLink
+          to="/"
+          class="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-slate-300 hover:bg-slate-800/70 transition"
+        >
+          <Home class="h-4 w-4 text-sky-400" aria-hidden="true" />
+          <span>返回家庭引导页</span>
+        </RouterLink>
+        <div class="flex items-center justify-between rounded-xl bg-slate-800/50 px-3 py-2">
+          <div class="min-w-0">
+            <div class="truncate text-xs font-medium text-slate-200">{{ auth.user?.display_name || auth.user?.username }}</div>
+            <div class="text-[11px] text-slate-400">{{ auth.user?.totp_enabled ? '2FA 已开启' : '未启用 2FA' }}</div>
+          </div>
+          <button
+            type="button"
+            @click="handleLogout"
+            class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-700 hover:text-rose-300 transition"
+            aria-label="退出登录"
+            title="退出登录"
+          >
+            <LogOut class="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 移动端顶栏 -->
+    <div class="flex-1 lg:pl-64 flex flex-col min-w-0">
+      <header class="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-slate-800/80 bg-slate-950/90 px-4 backdrop-blur lg:hidden">
+        <span class="font-semibold text-sm">{{ auth.siteTitle }} · 管理后台</span>
+        <button
+          type="button"
+          :aria-expanded="mobileOpen"
+          :aria-label="mobileOpen ? '关闭导航菜单' : '打开导航菜单'"
+          @click="mobileOpen = !mobileOpen"
+          class="rounded-lg p-2 text-slate-300 hover:bg-slate-800"
+        >
+          <X v-if="mobileOpen" class="h-5 w-5" aria-hidden="true" />
+          <Menu v-else class="h-5 w-5" aria-hidden="true" />
+        </button>
+      </header>
+
+      <nav v-if="mobileOpen" aria-label="移动端后台导航" class="lg:hidden border-b border-slate-800 bg-slate-900 p-3 space-y-1">
+        <RouterLink
+          v-for="item in navItems"
+          :key="item.to"
+          :to="item.to"
+          :aria-current="route.path === item.to ? 'page' : undefined"
+          @click="mobileOpen = false"
+          class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+        >
+          <component :is="item.icon" class="h-4 w-4" aria-hidden="true" />
+          <span>{{ item.label }}</span>
+        </RouterLink>
+        <RouterLink to="/" @click="mobileOpen = false" class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-sky-400 hover:bg-slate-800">
+          <Home class="h-4 w-4" aria-hidden="true" />
+          <span>返回家庭引导页</span>
+        </RouterLink>
+      </nav>
+
+      <main id="admin-main-content" tabindex="-1" class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto focus:outline-none">
+        <RouterView />
+      </main>
+    </div>
+  </div>
+</template>
