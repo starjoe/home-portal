@@ -80,7 +80,7 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("HomeLab Portal 已启动，监听地址 %s (Nginx dry-run=%v)", cfg.ListenAddr, cfg.NginxDryRun)
+		logStartupInfo(cfg.ListenAddr, cfg.NginxDryRun)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("HTTP 服务异常退出: %v", err)
 		}

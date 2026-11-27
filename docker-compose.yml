@@ -28,6 +28,10 @@ services:
       - ./data:/data
       - ./nginx-conf/conf.d:/etc/nginx/conf.d
       - ./nginx-conf/stream.d:/etc/nginx/stream.d
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
     healthcheck:
       test: ["CMD-SHELL", 'PORT="$${HOMELAB_LISTEN_ADDR##*:}"; curl -fsS "http://127.0.0.1:$${PORT:-8080}/api/public/lan-probe" >/dev/null || exit 1']
       interval: 30s
