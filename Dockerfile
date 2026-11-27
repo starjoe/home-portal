@@ -16,8 +16,8 @@ COPY internal/ ./internal/
 COPY --from=web-builder /src/internal/webui/dist ./internal/webui/dist
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/home-portal ./cmd/server
 
-# Stage 3: 运行时镜像（Go 单二进制 + 官方 Nginx 1.27，支持 http2 on; 与内置 stream 模块）
-FROM nginx:1.27-bookworm
+# Stage 3: 运行时镜像（Go 单二进制 + 官方最新稳定版 Nginx，支持 http2 on; 与内置 stream 模块）
+FROM nginx:stable
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata curl \
     && rm -rf /var/lib/apt/lists/*
