@@ -1,80 +1,100 @@
-# 家庭网络引导页与基础设施一体化平台 (HomeLab Portal)
+# HomeLab Portal
 
-面向 **动态公网 IPv4 + DDNS** 家庭网络（Homelab）环境的一体化门户与网络运维平台：将「家庭服务导航引导页」、「ACME DNS-01 自动化证书」、「托管 Nginx L7/L4 反向代理」与「OPNsense 端口转发联动」整合为单二进制 / 单容器服务。
+<p align="center">
+  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-## 核心特性
+[![Build and Publish Docker Image](https://github.com/starjoe/home-portal/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/starjoe/home-portal/actions/workflows/docker-publish.yml)
 
-1. **以应用/服务为中心的一键联动编排**：发布服务时自动完成「泛域名证书匹配/DNS-01 签发 → 生成独立 Nginx L7/L4 配置并 `nginx -t` 预检重载 → OPNsense Destination NAT + 受控 Filter Rule 放行」；任一步失败按逆序自动回滚。
-2. **规则隔离与端口引用计数**：所有路由器规则注入 `[HomePortal:managed:...]` 标识，严禁触碰手工策略；多 L7 域名共用外网端口（如 `8443`）时自动做引用计数，仅最后一个服务下线才删除端口规则。
-3. **内外网自动切换引导页**：前端探测内网探针 `/api/public/lan-probe` 自动选择内网直连或外网 DDNS 地址，支持右上角「自动 / 强制内网 / 强制外网」手动切换，带轻量在线状态与延迟指示。
-4. **安全与访问控制**：Argon2id 密码哈希、AES-256-GCM 凭证加密、管理员 TOTP 2FA + 一次性恢复码、管理面局域网隔离（LAN Guard）、按角色可见性过滤与全链路审计日志。
+An all-in-one homelab service portal and network operations platform built for **dynamic public IPv4 + DDNS** home networks. It unifies a **LAN/WAN auto-switching service dashboard**, **ACME DNS-01 wildcard certificate automation**, a **managed Nginx L7/L4 reverse proxy** (latest stable Nginx), and **OPNsense port-forwarding orchestration** into a single binary or single container.
 
-## 目录结构
+## Key Features
 
-- `cmd/server/`：Go 主程序入口
-- `internal/config/`：环境变量配置加载
-- `internal/crypto/`：AES-256-GCM 加解密、Argon2id 密码哈希、RFC 6238 TOTP
-- `internal/store/`：SQLite (WAL 模式) 持久化仓储与迁移
-- `internal/nginx/`：L7/L4 配置模板渲染、原子替换、`nginx -t` 预检与失败自动回滚
-- `internal/acme/`：基于 `go-acme/lego/v4` 的 DNS-01 泛域名申请与到期自动续期
-- `internal/router/`：`RouterProvider` 抽象、`OPNsenseProvider` 实现与 `OpenWrtProvider` 预留
-- `internal/orchestrator/`：一键编排状态机、端口引用计数、配置漂移检测与一键修复
-- `internal/scheduler/`：后台健康检查、证书续期巡检、漂移巡检与会话清理
-- `internal/api/` & `internal/middleware/`：REST API、Cookie 会话、2FA、LAN Guard
-- `web/`：Vue 3 + TypeScript + Tailwind CSS v4 SPA（构建输出至 `internal/webui/dist/` 并通过 `embed.FS` 内嵌）
-- `deploy/` & `scripts/`：Docker Compose、systemd/sudoers、Nginx 主配置及 WSL 初始化验证脚本
+1. **App-Centric One-Click Orchestration with Rollback**: Publishing a service automatically runs wildcard certificate matching / DNS-01 issuance → isolated Nginx L7/L4 config generation and `nginx -t` preflight reload → OPNsense Destination NAT + controlled Filter rules. Any failure triggers an automatic reverse rollback.
+2. **Rule Isolation & Port Reference Counting**: Every router rule is tagged with `[HomePortal:managed:...]` so manual firewall rules are never touched. Multiple L7 services sharing the same WAN port (e.g. `8443`) are reference-counted, removing the port forward only when the last service is unpublished.
+3. **Auto LAN/WAN Switching Portal**: Probing `/api/public/lan-probe` automatically selects direct LAN URLs or external DDNS URLs, with a top-right switcher (`Auto / Force LAN / Force WAN`), lightweight health indicators, and latency checks.
+4. **Security & Access Control**: Argon2id password hashing, AES-256-GCM credential encryption, admin TOTP 2FA with one-time recovery codes, LAN Guard admin isolation, role-based service visibility, and full audit logging.
 
-## 快速开始（WSL Ubuntu 22.04 本地编译与验证）
+## Quick Start with Docker Compose
+
+### Option 1: Prebuilt Image (Recommended)
+
+No source code or build toolchain required — download [`docker-compose.yml`](docker-compose.yml) (and optionally [`.env.example`](.env.example)):
 
 ```bash
-# 1. 构建前端静态产物（或直接运行 make web）
-cd web && npm install && npm run type-check && npm run build && cd ..
-
-# 2. 在 WSL 中安装 Go 1.23 与 Nginx（首次）
-bash scripts/wsl-setup.sh
-
-# 3. 运行全部单测、竞态检查与单二进制编译
-bash scripts/wsl-verify.sh
-
-# 4. 本地开发/联调模式启动（无真实 nginx 时可加 HOMELAB_NGINX_DRY_RUN=true）
-HOMELAB_NGINX_DRY_RUN=true ./bin/home-portal
-```
-
-## Docker Compose 生产部署
-
-### 方式一：直接拉取预构建镜像（推荐）
-
-无需源码与编译环境，仅需下载仓库中的 `docker-compose.yml`（可选配置 `.env`）：
-
-```bash
-cp .env.example .env   # 可选：自定义端口、时区或 HOMELAB_MASTER_KEY
+cp .env.example .env   # Optional: customize port, timezone, or HOMELAB_MASTER_KEY
 docker compose up -d
 ```
 
-默认拉取 `ghcr.io/starjoe/home-portal:latest`（支持 `linux/amd64` 与 `linux/arm64`），监听 `:8080`。
+This pulls `ghcr.io/starjoe/home-portal:latest` (`linux/amd64` and `linux/arm64`, bundled with the latest stable official Nginx) and listens on `:8080` by default.
 
-### 方式二：从源码本地构建
+### Option 2: Build from Source
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 ```
 
-环境变量说明可参考 [`.env.example`](.env.example)。建议使用 `network_mode: host` 以无缝支持 L4 动态端口转发，并通过管理后台全局设置启用管理面内网隔离。
+### Environment Variables
 
-## OPNsense API 密钥获取与权限配置
+See [`.env.example`](.env.example) for full details. `network_mode: host` is recommended so dynamic L4 TCP/UDP ports work without recreating the container and both Nginx and the Go backend can see real LAN client IPs for LAN Guard enforcement.
 
-1. 登录 OPNsense Web 管理后台，进入 **System → Access → Users**，点击右上角 **+** 新建专用 API 用户（例如 `homeportal`，建议加入 `admins` 组或单独赋权）。
-2. 若需按最小权限原则单独赋权，保存用户后编辑其 **Effective Privileges**，勾选以下权限：
-   - `Firewall: Automation: Destination NAT`（对应 `d_nat` 接口）
-   - `Firewall: Automation: Filter`（对应 `filter` 接口）
-   - `Firewall: Apply`（或在部分版本中包含在上述 Automation/Firewall 权限中）
-3. 再次编辑该用户，滑到页面最底部的 **API keys** 区域，点击 **+** 号；浏览器会自动下载一个 `<host>_<user>_apikey.txt` 文件（格式如下，**仅展示/下载这一次**）：
+| Variable | Default | Description |
+| --- | --- | --- |
+| `TZ` | `Asia/Shanghai` | Container timezone |
+| `HOMELAB_IMAGE` | `ghcr.io/starjoe/home-portal:latest` | Prebuilt container image |
+| `HOMELAB_LISTEN_ADDR` | `:8080` | Web portal and admin listen address |
+| `HOMELAB_ADMIN_LAN_ONLY` | `true` | Restrict admin endpoints to LAN CIDRs |
+| `HOMELAB_ADMIN_ALLOW_CIDRS` | `127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7` | Allowed CIDRs for admin access |
+| `HOMELAB_ADMIN_DENY_STATUS` | `403` | HTTP status returned to blocked WAN clients (`403` or `404`) |
+| `HOMELAB_COOKIE_SECURE` | `false` | Set `true` when accessing the admin UI over HTTPS |
+| `HOMELAB_TRUSTED_PROXIES` | `127.0.0.1,::1` | Trusted proxy IPs for `X-Forwarded-For` |
+| `HOMELAB_MASTER_KEY` | Auto-generated | 64-char hex key (32 bytes); auto-generated into `./data/master.key` if empty |
+
+## Local Development & Verification (WSL / Linux)
+
+```bash
+# 1. Build the embedded Vue 3 frontend (or run `make web`)
+cd web && npm install && npm run type-check && npm run build && cd ..
+
+# 2. Install Go 1.23 and Nginx in WSL (first-time setup)
+bash scripts/wsl-setup.sh
+
+# 3. Run unit tests (-race), build the single binary, and validate Nginx templates
+bash scripts/wsl-verify.sh
+
+# 4. Run locally without a live Nginx instance (dry-run mode)
+HOMELAB_NGINX_DRY_RUN=true ./bin/home-portal
+```
+
+## Project Structure
+
+- `cmd/server/` — Go application entrypoint
+- `internal/config/` — Environment configuration loader
+- `internal/crypto/` — AES-256-GCM cipher, Argon2id password hashing, RFC 6238 TOTP
+- `internal/store/` — SQLite (WAL mode) repositories and migrations
+- `internal/nginx/` — L7/L4 config template rendering, atomic writes, `nginx -t` preflight, and rollback
+- `internal/acme/` — DNS-01 wildcard issuance and auto-renewal via `go-acme/lego/v4`
+- `internal/router/` — `RouterProvider` interface, `OPNsenseProvider` implementation, and `OpenWrtProvider` stub
+- `internal/orchestrator/` — Publish/unpublish state machine, port ref-counting, drift detection, and reconciliation
+- `internal/scheduler/` — Background health checks, certificate renewal, drift checks, and session cleanup
+- `internal/api/` & `internal/middleware/` — REST API, cookie sessions, 2FA, and LAN Guard
+- `web/` — Vue 3 + TypeScript + Tailwind CSS v4 SPA (built into `internal/webui/dist/` and embedded via `embed.FS`)
+- `deploy/` & `scripts/` — Docker entrypoint, Nginx base config, systemd/sudoers examples, and WSL verification scripts
+
+## OPNsense API Key & Privilege Setup
+
+1. Sign in to OPNsense, navigate to **System → Access → Users**, and click **+** to create a dedicated API user (e.g. `homeportal`, either in `admins` or with least-privilege permissions).
+2. For least-privilege access, edit the user's **Effective Privileges** and enable:
+   - `Firewall: Automation: Destination NAT` (`d_nat` API)
+   - `Firewall: Automation: Filter` (`filter` API)
+   - `Firewall: Apply` (included under the automation/firewall privileges on some versions)
+3. Edit the user again, scroll down to **API keys**, and click **+** to download `<host>_<user>_apikey.txt` (shown **only once**):
    ```ini
-   key=你的API_Key
-   secret=你的API_Secret
+   key=YOUR_API_KEY
+   secret=YOUR_API_SECRET
    ```
-4. 在 HomeLab Portal 管理后台 **「路由联动与对账」** 页面：
-   - 直接点击 **「导入文件」** 选择下载的 `*_apikey.txt`（或直接把文件内容粘贴进 `API Key` 输入框，系统会自动拆分识别 `key=` 和 `secret=`）。
-   - 如果 OPNsense 后台使用自签名 HTTPS 证书，请保持勾选 **「忽略自签名证书」**。
-   - 若为多拨或自定义 WAN 口，请在 OPNsense **Interfaces → Assignments** 核对接口逻辑名（默认 `wan`，也可能是 `opt1` 等）。
-   - 点击 **「保存路由器」** 后，点击 **「测试连通性」** 验证 API Key 权限是否生效。
+4. In the HomeLab Portal admin UI under **Router & Reconciliation**:
+   - Click **Import File** to upload the downloaded `*_apikey.txt` (or paste its contents directly into the `API Key` field—the parser splits `key=` and `secret=` automatically).
+   - Keep **Ignore Self-Signed Certificate** checked if OPNsense uses a self-signed HTTPS certificate.
+   - If using multi-WAN or a custom interface, verify the logical interface name under **Interfaces → Assignments** in OPNsense (default `wan`, or e.g. `opt1`).
+   - Click **Save Router**, then click **Test Connection** to verify API permissions.
