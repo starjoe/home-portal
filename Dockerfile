@@ -1,26 +1,27 @@
-# Stage 1: 构建前端 Vue 3 SPA
-FROM node:22-alpine AS web-builder
+# Stage 1: 构建前端 Vue 3 SPA（在宿主机原生架构编译一次，所有目标架构复用）
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web-builder
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
 RUN npm run type-check && npm run build
 
-# Stage 2: 编译嵌入前端静态资源的 Go 单二进制
-FROM golang:1.23-alpine AS go-builder
+# Stage 2: 编译嵌入前端静态资源的 Go 单二进制（原生交叉编译，避免 QEMU 慢速仿真）
+FROM --platform=$BUILDPLATFORM golang:1.23-alpine AS go-builder
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 COPY --from=web-builder /src/internal/webui/dist ./internal/webui/dist
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/home-portal ./cmd/server
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/home-portal ./cmd/server
 
 # Stage 3: 运行时镜像（Go 单二进制 + 官方最新稳定版 Nginx，支持 http2 on; 与内置 stream 模块）
 FROM nginx:stable
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates tzdata curl \
-    && rm -rf /var/lib/apt/lists/*
+RUN (command -v curl >/dev/null 2>&1 && [ -d /usr/share/zoneinfo ]) \
+    || (apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata curl && rm -rf /var/lib/apt/lists/*)
 
 ENV TZ=Asia/Shanghai \
     HOMELAB_LISTEN_ADDR=:8080 \
