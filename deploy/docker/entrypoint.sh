@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-mkdir -p /data/certs /data/acme /etc/nginx/conf.d /etc/nginx/stream.d
+mkdir -p /data/certs /data/acme /data/backups /etc/nginx/conf.d /etc/nginx/stream.d
 
 # 在宿主机 hard limit 允许范围内自动提升软文件描述符上限，满足 Nginx 与 Go 高并发连接需求
 CUR_HARD="$(ulimit -Hn 2>/dev/null || echo 1024)"

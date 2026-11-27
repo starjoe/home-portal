@@ -117,3 +117,41 @@ func TestTOTPAndRecoveryCodes(t *testing.T) {
 		t.Fatalf("recovery code hash mismatch")
 	}
 }
+
+func TestPassphraseEncryptAndDecrypt(t *testing.T) {
+	payload := []byte(`{"site_title":"HomeLab","secret":"token-123"}`)
+
+	if _, _, _, err := EncryptWithPassphrase(payload, "12345"); err == nil {
+		t.Fatalf("expected short passphrase to be rejected")
+	}
+	if _, _, _, err := EncryptWithPassphrase(payload, "      "); err == nil {
+		t.Fatalf("expected whitespace-only passphrase to be rejected")
+	}
+
+	kdf, nonce, ct, err := EncryptWithPassphrase(payload, "Backup#2026")
+	if err != nil {
+		t.Fatalf("EncryptWithPassphrase failed: %v", err)
+	}
+	if kdf.Name != KDFNameArgon2id || nonce == "" || ct == "" {
+		t.Fatalf("unexpected KDF output: %+v", kdf)
+	}
+
+	got, err := DecryptWithPassphrase(kdf, nonce, ct, "Backup#2026")
+	if err != nil {
+		t.Fatalf("DecryptWithPassphrase failed: %v", err)
+	}
+	if string(got) != string(payload) {
+		t.Fatalf("expected %q, got %q", payload, got)
+	}
+
+	if _, err := DecryptWithPassphrase(kdf, nonce, ct, "WrongPass"); err == nil {
+		t.Fatalf("expected wrong passphrase to fail")
+	}
+
+	// 异常 KDF 参数必须被拒绝以防止内存 DoS
+	badKDF := kdf
+	badKDF.Memory = 1024 * 1024 // 1 GiB
+	if _, err := DecryptWithPassphrase(badKDF, nonce, ct, "Backup#2026"); err == nil {
+		t.Fatalf("expected excessive KDF memory to be rejected")
+	}
+}

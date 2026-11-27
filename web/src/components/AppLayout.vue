@@ -3,7 +3,7 @@ import { ref, computed } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   LayoutDashboard, Layers, ShieldCheck, Router as RouterIcon, FileCode2,
-  Users, Settings, ScrollText, Home, LogOut, Menu, X
+  Users, Settings, Database, ScrollText, Home, LogOut, Menu, X
 } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 
@@ -20,6 +20,7 @@ const navItems = computed(() => [
   { to: '/admin/nginx', label: '托管 Nginx', icon: FileCode2 },
   { to: '/admin/security', label: '用户与 2FA 安全', icon: Users },
   { to: '/admin/settings', label: '全局系统设置', icon: Settings },
+  { to: '/admin/backup', label: '数据备份与迁移', icon: Database },
   { to: '/admin/audit', label: '安全审计日志', icon: ScrollText },
 ])
 

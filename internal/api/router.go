@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"homelab-portal/internal/acme"
+	"homelab-portal/internal/backup"
 	"homelab-portal/internal/config"
 	appcrypto "homelab-portal/internal/crypto"
 	"homelab-portal/internal/middleware"
@@ -42,6 +43,8 @@ func NewRouter(
 	svcH := NewServiceHandler(st, orch, sched)
 	infraH := NewInfraHandler(st, cipher, acmeMgr, nginxMgr, rf, orch)
 	adminH := NewAdminHandler(st)
+	backupMgr := backup.NewManager(cfg, st, cipher, nginxMgr)
+	backupH := NewBackupHandler(cfg, backupMgr, st)
 
 	lanGuard := middleware.LANGuard(st, cfg)
 
@@ -121,6 +124,15 @@ func NewRouter(
 			adminGroup.GET("/nginx/configs", infraH.NginxConfigs)
 			adminGroup.POST("/nginx/test", infraH.NginxTest)
 			adminGroup.POST("/nginx/reload", infraH.NginxReload)
+
+			adminGroup.POST("/backup/export", backupH.Export)
+			adminGroup.POST("/backup/inspect", backupH.Inspect)
+			adminGroup.POST("/backup/import", backupH.Import)
+			adminGroup.GET("/backups", backupH.ListLocal)
+			adminGroup.POST("/backups", backupH.CreateLocal)
+			adminGroup.GET("/backups/:filename/download", backupH.DownloadLocal)
+			adminGroup.POST("/backups/:filename/restore", backupH.RestoreLocal)
+			adminGroup.DELETE("/backups/:filename", backupH.DeleteLocal)
 		}
 	}
 

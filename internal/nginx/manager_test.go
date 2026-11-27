@@ -414,3 +414,83 @@ func TestRenderL7PathRoutesAndValidation(t *testing.T) {
 		t.Fatalf("expected duplicate path route conflict error, got %v", err)
 	}
 }
+
+func TestSyncAllServicesPruneAndRollback(t *testing.T) {
+	dir := t.TempDir()
+	confDir := filepath.Join(dir, "conf.d")
+	streamDir := filepath.Join(dir, "stream.d")
+	if err := os.MkdirAll(confDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(streamDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	certFile := filepath.Join(dir, "fullchain.pem")
+	keyFile := filepath.Join(dir, "privkey.pem")
+	_ = os.WriteFile(certFile, []byte("cert"), 0o644)
+	_ = os.WriteFile(keyFile, []byte("key"), 0o600)
+
+	// 预置一个孤立旧配置和一个将被保留覆盖的配置
+	orphanPath := filepath.Join(confDir, "app_999.conf")
+	_ = os.WriteFile(orphanPath, []byte("# orphan"), 0o644)
+
+	exec := &mockExecutor{}
+	mgr := NewManager(confDir, streamDir, exec, false)
+
+	services := []models.Service{
+		{
+			ID: 1, Name: "WebApp", ExposeWAN: true, Protocol: models.ProtocolL7, Domain: "app.example.com",
+			ListenPort: 8443, UpstreamHost: "192.168.1.10", UpstreamPort: 8080, CertID: 10, ForceHTTPS: true,
+			Status: models.ServiceStatusRunning,
+		},
+		{
+			ID: 2, Name: "MissingCertApp", ExposeWAN: true, Protocol: models.ProtocolL7, Domain: "bad.example.com",
+			ListenPort: 8443, UpstreamHost: "192.168.1.11", UpstreamPort: 8081, CertID: 99, ForceHTTPS: true,
+			Status: models.ServiceStatusRunning,
+		},
+		{
+			ID: 3, Name: "GameTCP", ExposeWAN: true, Protocol: models.ProtocolL4, L4Proto: models.L4ProtoTCP,
+			ListenPort: 25565, UpstreamHost: "192.168.1.12", UpstreamPort: 25565, Status: models.ServiceStatusRunning,
+		},
+	}
+	certs := map[int64]*models.Certificate{
+		10: {ID: 10, CertPath: certFile, KeyPath: keyFile},
+	}
+
+	applied, warnings, err := mgr.SyncAllServices(context.Background(), services, certs, true)
+	if err != nil {
+		t.Fatalf("SyncAllServices failed: %v", err)
+	}
+	if applied != 2 {
+		t.Fatalf("expected 2 applied services, got %d", applied)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "MissingCertApp") {
+		t.Fatalf("expected 1 warning for MissingCertApp, got %+v", warnings)
+	}
+	if _, err := os.Stat(orphanPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected orphan config to be pruned, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(confDir, "app_1.conf")); err != nil {
+		t.Fatalf("expected app_1.conf to exist: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(streamDir, "app_3.conf")); err != nil {
+		t.Fatalf("expected stream app_3.conf to exist: %v", err)
+	}
+
+	// 预检失败必须整体回滚（保留 app_1.conf 与 app_3.conf，且新建的 app_4.conf 应被清除）
+	exec.testErr = errors.New("bad syntax")
+	services = append(services, models.Service{
+		ID: 4, Name: "NewTCP", ExposeWAN: true, Protocol: models.ProtocolL4, L4Proto: models.L4ProtoTCP,
+		ListenPort: 25566, UpstreamHost: "192.168.1.13", UpstreamPort: 25566, Status: models.ServiceStatusRunning,
+	})
+	if _, _, err := mgr.SyncAllServices(context.Background(), services, certs, true); err == nil {
+		t.Fatalf("expected SyncAllServices to fail on nginx -t error")
+	}
+	if _, err := os.Stat(filepath.Join(streamDir, "app_4.conf")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected new app_4.conf to be rolled back")
+	}
+	if _, err := os.Stat(filepath.Join(confDir, "app_1.conf")); err != nil {
+		t.Fatalf("expected original app_1.conf to remain after rollback: %v", err)
+	}
+}

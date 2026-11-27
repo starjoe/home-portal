@@ -36,7 +36,7 @@ COPY --from=go-builder /out/home-portal /usr/local/bin/home-portal
 RUN sed -i 's/\r$//' /entrypoint.sh \
     && chmod +x /entrypoint.sh \
     && rm -f /etc/nginx/conf.d/default.conf /etc/nginx/sites-enabled/default \
-    && mkdir -p /data/certs /data/acme /etc/nginx/conf.d /etc/nginx/stream.d /var/cache/nginx /var/log/nginx \
+    && mkdir -p /data/certs /data/acme /data/backups /etc/nginx/conf.d /etc/nginx/stream.d /var/cache/nginx /var/log/nginx \
     && chown -R www-data:www-data /var/cache/nginx /var/log/nginx
 
 EXPOSE 8080

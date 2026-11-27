@@ -264,6 +264,121 @@ export interface AuditLog {
   created_at: string
 }
 
+export interface BackupCounts {
+  users: number
+  portal_prefs: number
+  dns_credentials: number
+  certificates: number
+  routers: number
+  services: number
+  managed_rules: number
+  acme_files: number
+  audit_logs: number
+}
+
+export interface BackupSummary {
+  include_settings: boolean
+  include_users: boolean
+  include_portal_prefs: boolean
+  include_services: boolean
+  include_infra: boolean
+  include_certs_files: boolean
+  include_secrets: boolean
+  include_audit_logs: boolean
+  counts: BackupCounts
+}
+
+export interface BackupInspectPreview {
+  site_title?: string
+  ddns_domain?: string
+  service_names: string[]
+  usernames: string[]
+  router_names: string[]
+  cert_names: string[]
+  warnings: string[]
+}
+
+export interface BackupInspectResult {
+  format: string
+  version: number
+  exported_at: string
+  note?: string
+  encrypted: boolean
+  encrypt_mode: 'none' | 'passphrase' | 'master-key' | string
+  unlocked: boolean
+  summary: BackupSummary
+  preview?: BackupInspectPreview
+}
+
+export interface BackupExportOptions {
+  include_settings: boolean
+  include_users: boolean
+  include_portal_prefs: boolean
+  include_services: boolean
+  include_infra: boolean
+  include_certs_files: boolean
+  include_secrets: boolean
+  include_audit_logs: boolean
+  encrypt_mode: 'passphrase' | 'master-key' | 'none'
+  passphrase: string
+  note: string
+}
+
+export interface BackupRestoreOptions {
+  passphrase: string
+  mode: 'merge' | 'replace'
+  restore_settings: boolean
+  restore_users: boolean
+  restore_portal_prefs: boolean
+  restore_services: boolean
+  restore_infra: boolean
+  restore_certs_files: boolean
+  restore_audit_logs: boolean
+  overwrite_existing: boolean
+  create_pre_backup: boolean
+  rebuild_nginx: boolean
+}
+
+export interface BackupModuleCount {
+  created: number
+  updated: number
+  skipped: number
+}
+
+export interface BackupRestoreCounts {
+  settings_updated: boolean
+  users: BackupModuleCount
+  portal_prefs: BackupModuleCount
+  dns_credentials: BackupModuleCount
+  certificates: BackupModuleCount
+  routers: BackupModuleCount
+  services: BackupModuleCount
+  managed_rules: BackupModuleCount
+  audit_logs: BackupModuleCount
+}
+
+export interface BackupRestoreResult {
+  mode: 'merge' | 'replace' | string
+  pre_backup_filename?: string
+  counts: BackupRestoreCounts
+  cert_files_restored: number
+  acme_files_restored: number
+  nginx_applied: number
+  reauth_required: boolean
+  warnings: string[]
+  notices: string[]
+}
+
+export interface LocalBackupItem {
+  filename: string
+  size_bytes: number
+  exported_at: string
+  note?: string
+  encrypted: boolean
+  encrypt_mode: string
+  summary: BackupSummary
+}
+
 export class ApiError extends Error {
   status: number
   data: any
@@ -297,6 +412,41 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     throw new ApiError(data?.error || `请求失败 (${resp.status})`, resp.status, data)
   }
   return data as T
+}
+
+async function requestBlob(url: string, options: RequestInit = {}): Promise<{ blob: Blob; filename: string }> {
+  const headers: Record<string, string> = {
+    ...(options.headers as Record<string, string> || {}),
+  }
+  if (options.body && !(options.body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json'
+  }
+  const resp = await fetch(url, {
+    credentials: 'include',
+    ...options,
+    headers,
+  })
+  if (!resp.ok) {
+    const text = await resp.text()
+    let data: any = {}
+    try {
+      data = text ? JSON.parse(text) : {}
+    } catch {
+      data = { error: text }
+    }
+    throw new ApiError(data?.error || `请求失败 (${resp.status})`, resp.status, data)
+  }
+  const headerName = resp.headers.get('X-Backup-Filename') || ''
+  let filename = headerName
+  if (!filename) {
+    const cd = resp.headers.get('Content-Disposition') || ''
+    const m = /filename="?([^";]+)"?/i.exec(cd)
+    if (m && m[1]) {
+      filename = m[1]
+    }
+  }
+  const blob = await resp.blob()
+  return { blob, filename: filename || `homelab-backup-${Date.now()}.json` }
 }
 
 export const api = {
@@ -385,4 +535,37 @@ export const api = {
     if (params.page_size) q.set('page_size', String(params.page_size))
     return request<{ logs: AuditLog[]; total: number }>(`/api/admin/audit-logs?${q.toString()}`)
   },
+
+  // 数据备份、导入导出与本地快照
+  exportBackup: (opts: BackupExportOptions) =>
+    requestBlob('/api/admin/backup/export', { method: 'POST', body: JSON.stringify(opts) }),
+  inspectBackupFile: (file: File, passphrase = '') => {
+    const fd = new FormData()
+    fd.append('file', file)
+    if (passphrase) fd.append('passphrase', passphrase)
+    return request<BackupInspectResult>('/api/admin/backup/inspect', { method: 'POST', body: fd })
+  },
+  inspectLocalBackup: (filename: string, passphrase = '') =>
+    request<BackupInspectResult>('/api/admin/backup/inspect', {
+      method: 'POST',
+      body: JSON.stringify({ filename, passphrase }),
+    }),
+  importBackupFile: (file: File, opts: BackupRestoreOptions) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('options', JSON.stringify(opts))
+    return request<BackupRestoreResult>('/api/admin/backup/import', { method: 'POST', body: fd })
+  },
+  listLocalBackups: () => request<{ backups: LocalBackupItem[]; backups_dir: string }>('/api/admin/backups'),
+  createLocalBackup: (opts: BackupExportOptions) =>
+    request<{ backup: LocalBackupItem }>('/api/admin/backups', { method: 'POST', body: JSON.stringify(opts) }),
+  downloadLocalBackup: (filename: string) =>
+    requestBlob(`/api/admin/backups/${encodeURIComponent(filename)}/download`),
+  restoreLocalBackup: (filename: string, opts: BackupRestoreOptions) =>
+    request<BackupRestoreResult>(`/api/admin/backups/${encodeURIComponent(filename)}/restore`, {
+      method: 'POST',
+      body: JSON.stringify(opts),
+    }),
+  deleteLocalBackup: (filename: string) =>
+    request<{ ok: boolean }>(`/api/admin/backups/${encodeURIComponent(filename)}`, { method: 'DELETE' }),
 }

@@ -293,6 +293,151 @@ func (m *Manager) ListConfigs() ([]ConfigFileInfo, error) {
 	return result, nil
 }
 
+// SyncAllServices 依据数据库最新服务与证书状态批量同步生成或清理 app_*.conf，并在失败时原子回滚全部变更
+func (m *Manager) SyncAllServices(ctx context.Context, services []models.Service, certsByID map[int64]*models.Certificate, pruneOrphans bool) (int, []string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if err := os.MkdirAll(m.confDir, 0o755); err != nil {
+		return 0, nil, fmt.Errorf("创建 Nginx L7 配置目录失败: %w", err)
+	}
+	if err := os.MkdirAll(m.streamDir, 0o755); err != nil {
+		return 0, nil, fmt.Errorf("创建 Nginx L4 配置目录失败: %w", err)
+	}
+
+	backupDir := func(dir string) (map[string][]byte, error) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		out := make(map[string][]byte)
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.IsDir() || !strings.HasPrefix(name, "app_") || !strings.HasSuffix(name, ".conf") {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil {
+				return nil, err
+			}
+			out[name] = data
+		}
+		return out, nil
+	}
+
+	origL7, err := backupDir(m.confDir)
+	if err != nil {
+		return 0, nil, fmt.Errorf("备份现有 L7 Nginx 配置失败: %w", err)
+	}
+	origL4, err := backupDir(m.streamDir)
+	if err != nil {
+		return 0, nil, fmt.Errorf("备份现有 L4 Nginx 配置失败: %w", err)
+	}
+
+	restoreDir := func(dir string, orig map[string][]byte) {
+		entries, err := os.ReadDir(dir)
+		if err == nil {
+			for _, entry := range entries {
+				name := entry.Name()
+				if entry.IsDir() || !strings.HasPrefix(name, "app_") || !strings.HasSuffix(name, ".conf") {
+					continue
+				}
+				if _, existed := orig[name]; !existed {
+					_ = os.Remove(filepath.Join(dir, name))
+				}
+			}
+		}
+		for name, data := range orig {
+			_ = writeAtomic(filepath.Join(dir, name), data)
+		}
+	}
+
+	keptL7 := make(map[string]bool)
+	keptL4 := make(map[string]bool)
+	var warnings []string
+	applied := 0
+
+	for i := range services {
+		svc := services[i]
+		if !svc.ExposeWAN || svc.Status == models.ServiceStatusDisabled {
+			continue
+		}
+
+		var cert *models.Certificate
+		if svc.Protocol == models.ProtocolL7 && svc.ForceHTTPS {
+			c := certsByID[svc.CertID]
+			if c == nil || c.CertPath == "" || c.KeyPath == "" {
+				warnings = append(warnings, fmt.Sprintf("服务「%s」缺少有效 SSL 证书配置，已跳过 Nginx 配置生成", svc.Name))
+				continue
+			}
+			if _, sErr := os.Stat(c.CertPath); sErr != nil {
+				warnings = append(warnings, fmt.Sprintf("服务「%s」证书公钥文件不存在 (%s)，已跳过 Nginx 配置生成", svc.Name, c.CertPath))
+				continue
+			}
+			if _, sErr := os.Stat(c.KeyPath); sErr != nil {
+				warnings = append(warnings, fmt.Sprintf("服务「%s」证书私钥文件不存在 (%s)，已跳过 Nginx 配置生成", svc.Name, c.KeyPath))
+				continue
+			}
+			cert = c
+		}
+
+		l7Conf, l4Conf, rErr := RenderServiceConfigs(&svc, cert)
+		if rErr != nil {
+			warnings = append(warnings, fmt.Sprintf("服务「%s」渲染 Nginx 配置失败，已跳过: %v", svc.Name, rErr))
+			continue
+		}
+
+		fileName := fmt.Sprintf("app_%d.conf", svc.ID)
+		wrote := false
+		if l7Conf != "" {
+			if wErr := writeAtomic(filepath.Join(m.confDir, fileName), []byte(l7Conf)); wErr != nil {
+				restoreDir(m.confDir, origL7)
+				restoreDir(m.streamDir, origL4)
+				return 0, warnings, wErr
+			}
+			keptL7[fileName] = true
+			wrote = true
+		}
+		if l4Conf != "" {
+			if wErr := writeAtomic(filepath.Join(m.streamDir, fileName), []byte(l4Conf)); wErr != nil {
+				restoreDir(m.confDir, origL7)
+				restoreDir(m.streamDir, origL4)
+				return 0, warnings, wErr
+			}
+			keptL4[fileName] = true
+			wrote = true
+		}
+		if wrote {
+			applied++
+		}
+	}
+
+	if pruneOrphans {
+		for name := range origL7 {
+			if !keptL7[name] {
+				_ = os.Remove(filepath.Join(m.confDir, name))
+			}
+		}
+		for name := range origL4 {
+			if !keptL4[name] {
+				_ = os.Remove(filepath.Join(m.streamDir, name))
+			}
+		}
+	}
+
+	if out, tErr := m.exec.Test(ctx); tErr != nil {
+		restoreDir(m.confDir, origL7)
+		restoreDir(m.streamDir, origL4)
+		return 0, warnings, fmt.Errorf("重建 Nginx 配置语法预检失败: %w (%s)", tErr, out)
+	}
+	if out, rErr := m.exec.Reload(ctx); rErr != nil {
+		restoreDir(m.confDir, origL7)
+		restoreDir(m.streamDir, origL4)
+		return 0, warnings, fmt.Errorf("重建 Nginx 热重载失败: %w (%s)", rErr, out)
+	}
+	return applied, warnings, nil
+}
+
 func otherProtocol(proto string) string {
 	if proto == models.ProtocolL4 {
 		return models.ProtocolL7

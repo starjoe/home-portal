@@ -20,6 +20,7 @@ const router = createRouter({
         { path: 'nginx', name: 'admin-nginx', component: () => import('@/views/admin/NginxView.vue') },
         { path: 'security', name: 'admin-security', component: () => import('@/views/admin/UsersSecurityView.vue') },
         { path: 'settings', name: 'admin-settings', component: () => import('@/views/admin/SettingsView.vue') },
+        { path: 'backup', name: 'admin-backup', component: () => import('@/views/admin/BackupView.vue') },
         { path: 'audit', name: 'admin-audit', component: () => import('@/views/admin/AuditLogsView.vue') },
       ],
     },

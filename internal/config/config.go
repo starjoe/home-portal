@@ -16,6 +16,7 @@ type Config struct {
 	MasterKeyFile   string
 	CertsDir        string
 	ACMEDir         string
+	BackupsDir      string
 	NginxConfDir    string
 	NginxStreamDir  string
 	NginxBin        string
@@ -39,6 +40,7 @@ func Load() *Config {
 		MasterKeyFile:   getEnv("HOMELAB_MASTER_KEY_FILE", filepath.Join(dataDir, "master.key")),
 		CertsDir:        filepath.Join(dataDir, "certs"),
 		ACMEDir:         filepath.Join(dataDir, "acme"),
+		BackupsDir:      getEnv("HOMELAB_BACKUPS_DIR", filepath.Join(dataDir, "backups")),
 		NginxConfDir:    getEnv("HOMELAB_NGINX_CONF_DIR", "./nginx-conf/conf.d"),
 		NginxStreamDir:  getEnv("HOMELAB_NGINX_STREAM_DIR", "./nginx-conf/stream.d"),
 		NginxBin:        getEnv("HOMELAB_NGINX_BIN", "nginx"),
@@ -62,6 +64,7 @@ func (c *Config) EnsureDirs() error {
 		c.DataDir,
 		c.CertsDir,
 		c.ACMEDir,
+		c.BackupsDir,
 		c.NginxConfDir,
 		c.NginxStreamDir,
 	}
