@@ -102,6 +102,10 @@ func (h *PortalHandler) IPInfo(c *gin.Context) {
 	}
 
 	isLAN := middleware.IsIPInCIDRCSV(clientIP, allowCIDRs)
+	if visitorIP, ok := resolveVisitorPublicIPFromHeaders(c, clientIP, isLAN); ok {
+		clientIP = visitorIP
+		isLAN = middleware.IsIPInCIDRCSV(clientIP, allowCIDRs)
+	}
 	ipVersion, networkScope := classifyClientIP(clientIP, isLAN)
 	lang := normalizeIPLookupLang(c.Query("lang"))
 	forceRefresh := c.Query("refresh") == "1" || strings.EqualFold(c.Query("refresh"), "true")
@@ -144,6 +148,60 @@ func (h *PortalHandler) IPInfo(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, info)
+}
+
+func resolveVisitorPublicIPFromHeaders(c *gin.Context, fallbackIP string, fallbackIsLAN bool) (string, bool) {
+	isValidVisitorPublic := func(raw string) (string, bool) {
+		addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+		if err != nil {
+			return "", false
+		}
+		addr = addr.Unmap()
+		if isBlockedPublicTargetIP(addr) {
+			return "", false
+		}
+		ipStr := addr.String()
+		if middleware.IsCloudflareIP(ipStr) {
+			return "", false
+		}
+		return ipStr, true
+	}
+
+	// 1. 常见 CDN 透传真实访客 IP 请求头
+	for _, header := range []string{
+		"CF-Connecting-IP",
+		"True-Client-IP",
+		"EO-Connecting-IP",
+		"Ali-CDN-Real-IP",
+		"Fastly-Client-IP",
+	} {
+		if ip, ok := isValidVisitorPublic(c.GetHeader(header)); ok {
+			return ip, true
+		}
+	}
+
+	isProxied := fallbackIsLAN || middleware.IsCloudflareIP(fallbackIP)
+
+	// 2. X-Forwarded-For：当经过本地/Docker 反代、Cloudflare 或包含多级代理链时，取最左侧非 CDN 公网 IP
+	if xff := c.GetHeader("X-Forwarded-For"); xff != "" {
+		parts := strings.Split(xff, ",")
+		if isProxied || len(parts) >= 2 {
+			for _, part := range parts {
+				if ip, ok := isValidVisitorPublic(part); ok {
+					return ip, true
+				}
+			}
+		}
+	}
+
+	// 3. X-Real-IP：仅在经过本地/Docker 反代或 Cloudflare 边缘节点时采纳
+	if isProxied {
+		if ip, ok := isValidVisitorPublic(c.GetHeader("X-Real-IP")); ok {
+			return ip, true
+		}
+	}
+
+	return "", false
 }
 
 func classifyClientIP(ipStr string, isLAN bool) (ipVersion string, networkScope string) {

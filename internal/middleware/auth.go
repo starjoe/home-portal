@@ -103,7 +103,7 @@ func CurrentSession(c *gin.Context) *models.Session {
 	return s
 }
 
-// RealClientIP 返回经 Gin TrustedProxies 校验后的客户端真实 IP
+// RealClientIP 返回经 Gin TrustedProxies 校验及可信 CDN（如 Cloudflare）还原后的客户端真实 IP
 func RealClientIP(c *gin.Context) string {
-	return c.ClientIP()
+	return resolveRealClientIP(c)
 }

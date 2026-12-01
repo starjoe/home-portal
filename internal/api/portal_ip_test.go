@@ -134,3 +134,100 @@ func TestPortalIPInfoFallbackCacheAndScopes(t *testing.T) {
 		t.Fatalf("unexpected offline loopback info: %+v", offlineInfo)
 	}
 }
+
+func TestPortalIPInfoBehindCDNAndProxies(t *testing.T) {
+	mockGeo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "198.51.100.77") {
+			_, _ = w.Write([]byte(`{
+				"success": true,
+				"ip": "198.51.100.77",
+				"country": "日本",
+				"region": "东京都",
+				"city": "东京",
+				"connection": {"asn": 2516, "org": "KDDI", "isp": "KDDI"},
+				"timezone": {"id": "Asia/Tokyo"}
+			}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{
+			"success": true,
+			"ip": "203.0.113.88",
+			"country": "中国",
+			"region": "浙江",
+			"city": "杭州",
+			"connection": {"asn": 4134, "org": "ChinaNet", "isp": "中国电信"},
+			"timezone": {"id": "Asia/Shanghai"}
+		}`))
+	}))
+	defer mockGeo.Close()
+
+	cfg := config.Load()
+	st, err := store.Open(":memory:", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	portalH := NewPortalHandler(st, cfg)
+	portalH.ipLookupClient = mockGeo.Client()
+	portalH.ipLookupBaseURLs = []ipLookupProvider{
+		{kind: "ipwhois", baseURL: mockGeo.URL},
+	}
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	_ = r.SetTrustedProxies([]string{"127.0.0.1", "::1"})
+	r.GET("/api/portal/ip-info", portalH.IPInfo)
+
+	// 1. Cloudflare (172.68.164.28) -> 本机 Nginx (127.0.0.1) -> Go
+	reqCF := httptest.NewRequest(http.MethodGet, "/api/portal/ip-info?lang=zh-CN", nil)
+	reqCF.RemoteAddr = "127.0.0.1:45678"
+	reqCF.Header.Set("CF-Connecting-IP", "198.51.100.77")
+	reqCF.Header.Set("X-Forwarded-For", "198.51.100.77, 172.68.164.28")
+	wCF := httptest.NewRecorder()
+	r.ServeHTTP(wCF, reqCF)
+	var cfInfo PortalIPInfo
+	_ = json.Unmarshal(wCF.Body.Bytes(), &cfInfo)
+	if cfInfo.IsLAN || cfInfo.NetworkScope != "wan" || cfInfo.ClientIP != "198.51.100.77" || cfInfo.PublicIP != "198.51.100.77" || cfInfo.City != "东京" {
+		t.Fatalf("expected visitor IP 198.51.100.77 behind Cloudflare, got %+v", cfInfo)
+	}
+
+	// 2. 其他 CDN (例如腾讯云 EdgeOne EO-Connecting-IP) -> Nginx
+	reqEO := httptest.NewRequest(http.MethodGet, "/api/portal/ip-info?lang=zh-CN", nil)
+	reqEO.RemoteAddr = "127.0.0.1:45678"
+	reqEO.Header.Set("EO-Connecting-IP", "198.51.100.77")
+	reqEO.Header.Set("X-Forwarded-For", "198.51.100.77, 172.68.164.28")
+	wEO := httptest.NewRecorder()
+	r.ServeHTTP(wEO, reqEO)
+	var eoInfo PortalIPInfo
+	_ = json.Unmarshal(wEO.Body.Bytes(), &eoInfo)
+	if eoInfo.IsLAN || eoInfo.ClientIP != "198.51.100.77" || eoInfo.PublicIP != "198.51.100.77" {
+		t.Fatalf("expected visitor IP 198.51.100.77 behind EdgeOne, got %+v", eoInfo)
+	}
+
+	// 3. Docker 网桥反代 / Cloudflare Tunnel (RemoteAddr=172.18.0.2 未加入 TrustedProxies) + CF-Connecting-IP
+	reqTunnel := httptest.NewRequest(http.MethodGet, "/api/portal/ip-info?lang=zh-CN", nil)
+	reqTunnel.RemoteAddr = "172.18.0.2:40000"
+	reqTunnel.Header.Set("CF-Connecting-IP", "198.51.100.77")
+	wTunnel := httptest.NewRecorder()
+	r.ServeHTTP(wTunnel, reqTunnel)
+	var tunnelInfo PortalIPInfo
+	_ = json.Unmarshal(wTunnel.Body.Bytes(), &tunnelInfo)
+	if tunnelInfo.IsLAN || tunnelInfo.NetworkScope != "wan" || tunnelInfo.ClientIP != "198.51.100.77" || tunnelInfo.PublicIP != "198.51.100.77" {
+		t.Fatalf("expected visitor IP 198.51.100.77 behind Docker/Tunnel, got %+v", tunnelInfo)
+	}
+
+	// 4. 外网直连伪造内网头绝不能被识别为 LAN
+	reqSpoof := httptest.NewRequest(http.MethodGet, "/api/portal/ip-info?lang=zh-CN", nil)
+	reqSpoof.RemoteAddr = "198.51.100.77:51000"
+	reqSpoof.Header.Set("CF-Connecting-IP", "192.168.1.10")
+	reqSpoof.Header.Set("X-Forwarded-For", "127.0.0.1")
+	wSpoof := httptest.NewRecorder()
+	r.ServeHTTP(wSpoof, reqSpoof)
+	var spoofInfo PortalIPInfo
+	_ = json.Unmarshal(wSpoof.Body.Bytes(), &spoofInfo)
+	if spoofInfo.IsLAN || spoofInfo.NetworkScope != "wan" || spoofInfo.ClientIP != "198.51.100.77" {
+		t.Fatalf("expected spoofed private headers to be ignored, got %+v", spoofInfo)
+	}
+}
