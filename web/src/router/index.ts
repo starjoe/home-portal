@@ -22,6 +22,8 @@ const router = createRouter({
         { path: 'security', name: 'admin-security', component: () => import('@/views/admin/UsersSecurityView.vue') },
         { path: 'settings', name: 'admin-settings', component: () => import('@/views/admin/SettingsView.vue') },
         { path: 'backup', name: 'admin-backup', component: () => import('@/views/admin/BackupView.vue') },
+        { path: 'access-logs', name: 'admin-access-logs', component: () => import('@/views/admin/AccessLogsView.vue') },
+        { path: 'log-analytics', name: 'admin-log-analytics', component: () => import('@/views/admin/LogAnalyticsView.vue') },
         { path: 'audit', name: 'admin-audit', component: () => import('@/views/admin/AuditLogsView.vue') },
       ],
     },
@@ -39,13 +41,24 @@ router.beforeEach(async (to) => {
   }
 
   if (!auth.initialized && to.name !== 'setup') {
-    return { name: 'setup' }
+    if (auth.adminAllowed) {
+      return { name: 'setup' }
+    }
+    if (to.name !== 'portal') {
+      return { name: 'portal' }
+    }
+  }
+  if (to.name === 'setup' && !auth.adminAllowed) {
+    return { name: 'portal' }
   }
   if (auth.initialized && to.name === 'setup') {
     return { name: 'portal' }
   }
 
   if (to.matched.some((r) => r.meta.requiresAdmin)) {
+    if (!auth.adminAllowed) {
+      return { name: 'portal' }
+    }
     if (!auth.authenticated) {
       return { name: 'login', query: { redirect: to.fullPath } }
     }

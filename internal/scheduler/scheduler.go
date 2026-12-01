@@ -19,15 +19,33 @@ import (
 
 // Scheduler 负责后台定时健康检查、证书到期自动续期、路由漂移巡检和过期会话清理
 type Scheduler struct {
-	store      *store.Store
-	acmeMgr    *acme.Manager
-	nginxMgr   *nginx.Manager
-	orch       *orchestrator.Orchestrator
-	httpClient *http.Client
+	store          *store.Store
+	acmeMgr        *acme.Manager
+	nginxMgr       *nginx.Manager
+	orch           *orchestrator.Orchestrator
+	logIngestor    *nginx.AccessLogIngestor
+	logRetention   int
+	httpClient     *http.Client
 
 	stopOnce sync.Once
 	cancel   context.CancelFunc
 	wg       sync.WaitGroup
+}
+
+// SetAccessLogIngestor 配置 Nginx 访问日志增量采集器与日志保留天数
+func (s *Scheduler) SetAccessLogIngestor(ingestor *nginx.AccessLogIngestor, retentionDays int) {
+	s.logIngestor = ingestor
+	if retentionDays > 0 {
+		s.logRetention = retentionDays
+	}
+}
+
+// AccessLogIngestor 返回当前关联的 Nginx 访问日志采集器
+func (s *Scheduler) AccessLogIngestor() *nginx.AccessLogIngestor {
+	if s == nil {
+		return nil
+	}
+	return s.logIngestor
 }
 
 // New 创建后台定时调度器
@@ -122,6 +140,45 @@ func (s *Scheduler) Start(parentCtx context.Context) {
 			select {
 			case <-ticker.C:
 				_, _ = s.store.CleanupExpiredSessions(ctx)
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	// Nginx 结构化访问日志增量入库（每 10 秒）
+	if s.logIngestor != nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			_, _ = s.logIngestor.IngestOnce(ctx)
+			ticker := time.NewTicker(10 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					_, _ = s.logIngestor.IngestOnce(ctx)
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	}
+
+	// 访问日志过期与容量上限清理（每 24 小时）
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		retention := s.logRetention
+		if retention <= 0 {
+			retention = 30
+		}
+		ticker := time.NewTicker(24 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				_, _ = s.store.CleanupAccessLogs(ctx, retention, 100000)
 			case <-ctx.Done():
 				return
 			}

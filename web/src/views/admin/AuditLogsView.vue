@@ -3,6 +3,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { Search } from 'lucide-vue-next'
 import { api, type AuditLog } from '@/api/client'
 import StatusBadge from '@/components/StatusBadge.vue'
+import PaginationBar from '@/components/PaginationBar.vue'
 import { isImeEnter } from '@/utils/modernWeb'
 import { L, formatDateTime } from '@/i18n'
 
@@ -31,6 +32,17 @@ function onSearchKeydown(e: KeyboardEvent) {
   if (isImeEnter(e)) return
   e.preventDefault()
   search()
+}
+
+function onPageChange(nextPage: number) {
+  filter.page = nextPage
+  loadLogs()
+}
+
+function onPageSizeChange(nextSize: number) {
+  filter.page_size = nextSize
+  filter.page = 1
+  loadLogs()
 }
 
 onMounted(loadLogs)
@@ -98,17 +110,12 @@ onMounted(loadLogs)
       </table>
     </div>
 
-    <div class="flex items-center justify-between text-[13px] text-zinc-400">
-      <span class="tabular-nums">{{ L(`共 ${total} 条记录`, `${total} records total`) }}</span>
-      <div class="flex items-center gap-2">
-        <button type="button" :disabled="filter.page <= 1" @click="filter.page--; loadLogs()" class="hl-btn hl-btn-secondary py-1.5 px-3 text-xs">
-          {{ L('上一页', 'Previous') }}
-        </button>
-        <span class="px-2 tabular-nums text-xs">{{ L(`第 ${filter.page} 页`, `Page ${filter.page}`) }}</span>
-        <button type="button" :disabled="filter.page * filter.page_size >= total" @click="filter.page++; loadLogs()" class="hl-btn hl-btn-secondary py-1.5 px-3 text-xs">
-          {{ L('下一页', 'Next') }}
-        </button>
-      </div>
-    </div>
+    <PaginationBar
+      :page="filter.page"
+      :page-size="filter.page_size"
+      :total="total"
+      @update:page="onPageChange"
+      @update:page-size="onPageSizeChange"
+    />
   </div>
 </template>

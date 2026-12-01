@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -14,7 +15,9 @@ import (
 
 // Store 封装 SQLite 数据库连接及所有业务仓储方法
 type Store struct {
-	db *sql.DB
+	db      *sql.DB
+	mu      sync.Mutex
+	closers []func()
 }
 
 // Open 打开 SQLite 数据库（启用 WAL 模式与外键约束）并自动执行建表迁移
@@ -59,9 +62,29 @@ func Open(dbPath string, defaults *config.Config) (*Store, error) {
 	return s, nil
 }
 
-// Close 关闭数据库连接
+// RegisterCloser 注册在数据库关闭前同步触发的清理回调（如异步日志刷盘协程）
+func (s *Store) RegisterCloser(fn func()) {
+	if s == nil || fn == nil {
+		return
+	}
+	s.mu.Lock()
+	s.closers = append(s.closers, fn)
+	s.mu.Unlock()
+}
+
+// Close 关闭数据库连接（先逆序触发已注册的清理回调）
 func (s *Store) Close() error {
-	if s == nil || s.db == nil {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	closers := append([]func(){}, s.closers...)
+	s.closers = nil
+	s.mu.Unlock()
+	for i := len(closers) - 1; i >= 0; i-- {
+		closers[i]()
+	}
+	if s.db == nil {
 		return nil
 	}
 	return s.db.Close()
@@ -233,6 +256,38 @@ CREATE TABLE IF NOT EXISTS user_portal_prefs (
 	data_json TEXT NOT NULL DEFAULT '{}',
 	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS access_logs (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	source TEXT NOT NULL DEFAULT 'portal',
+	service_id INTEGER NOT NULL DEFAULT 0,
+	service_name TEXT NOT NULL DEFAULT '',
+	host TEXT NOT NULL DEFAULT '',
+	method TEXT NOT NULL DEFAULT 'GET',
+	path TEXT NOT NULL DEFAULT '/',
+	status_code INTEGER NOT NULL DEFAULT 200,
+	bytes_sent INTEGER NOT NULL DEFAULT 0,
+	latency_ms INTEGER NOT NULL DEFAULT 0,
+	client_ip TEXT NOT NULL DEFAULT '',
+	is_lan INTEGER NOT NULL DEFAULT 0,
+	username TEXT NOT NULL DEFAULT '',
+	referer TEXT NOT NULL DEFAULT '',
+	user_agent TEXT NOT NULL DEFAULT '',
+	upstream_addr TEXT NOT NULL DEFAULT '',
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_access_logs_created_at ON access_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_access_logs_source_created ON access_logs(source, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_access_logs_status ON access_logs(status_code);
+CREATE INDEX IF NOT EXISTS idx_access_logs_client_ip ON access_logs(client_ip);
+CREATE INDEX IF NOT EXISTS idx_access_logs_host ON access_logs(host);
+
+CREATE TABLE IF NOT EXISTS access_log_cursors (
+	file_path TEXT PRIMARY KEY,
+	offset INTEGER NOT NULL DEFAULT 0,
+	file_size INTEGER NOT NULL DEFAULT 0,
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 `
 	if _, err := s.db.ExecContext(ctx, ddl); err != nil {

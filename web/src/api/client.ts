@@ -18,6 +18,8 @@ export interface AuthStatus {
   user: User | null
   site_title: string
   is_lan: boolean
+  admin_lan_only: boolean
+  admin_allowed: boolean
 }
 
 export interface ServicePortMapping {
@@ -288,6 +290,79 @@ export interface AuditLog {
   status: 'success' | 'failed'
   detail_json: string
   created_at: string
+}
+
+export interface AccessLog {
+  id: number
+  source: 'portal' | 'nginx' | string
+  service_id: number
+  service_name: string
+  host: string
+  method: string
+  path: string
+  status_code: number
+  bytes_sent: number
+  latency_ms: number
+  client_ip: string
+  is_lan: boolean
+  username: string
+  referer: string
+  user_agent: string
+  upstream_addr: string
+  created_at: string
+}
+
+export interface AccessLogSummary {
+  total_requests: number
+  unique_ips: number
+  error_requests: number
+  error_rate: number
+  total_bytes: number
+  avg_latency_ms: number
+  lan_requests: number
+  wan_requests: number
+  nginx_requests: number
+  portal_requests: number
+}
+
+export interface AccessLogStatusBucket {
+  class: string
+  count: number
+}
+
+export interface AccessLogMethodBucket {
+  method: string
+  count: number
+}
+
+export interface AccessLogTimelinePoint {
+  bucket: string
+  total: number
+  ok_count: number
+  error_count: number
+  bytes_sent: number
+}
+
+export interface AccessLogAnalytics {
+  range: string
+  summary: AccessLogSummary
+  status_breakdown: AccessLogStatusBucket[]
+  method_breakdown: AccessLogMethodBucket[]
+  timeline: AccessLogTimelinePoint[]
+  nginx_log_active: boolean
+}
+
+export interface AccessLogRankingItem {
+  key: string
+  sub_label: string
+  requests: number
+  unique_ips: number
+  error_count: number
+  error_rate: number
+  avg_latency_ms: number
+  total_bytes: number
+  is_lan: boolean
+  last_seen: string
 }
 
 export interface BackupCounts {
@@ -574,6 +649,51 @@ export const api = {
     if (params.page_size) q.set('page_size', String(params.page_size))
     return request<{ logs: AuditLog[]; total: number }>(`/api/admin/audit-logs?${q.toString()}`)
   },
+
+  listAccessLogs: (params: {
+    source?: string
+    status_class?: string
+    method?: string
+    network?: string
+    host?: string
+    client_ip?: string
+    keyword?: string
+    range?: string
+    page?: number
+    page_size?: number
+  }) => {
+    const q = new URLSearchParams()
+    if (params.source) q.set('source', params.source)
+    if (params.status_class) q.set('status_class', params.status_class)
+    if (params.method) q.set('method', params.method)
+    if (params.network) q.set('network', params.network)
+    if (params.host) q.set('host', params.host)
+    if (params.client_ip) q.set('client_ip', params.client_ip)
+    if (params.keyword) q.set('keyword', params.keyword)
+    if (params.range) q.set('range', params.range)
+    if (params.page) q.set('page', String(params.page))
+    if (params.page_size) q.set('page_size', String(params.page_size))
+    return request<{ logs: AccessLog[]; total: number; page: number; page_size: number; hosts: string[] }>(`/api/admin/access-logs?${q.toString()}`)
+  },
+  getAccessLogAnalytics: (params: { range?: string; source?: string; network?: string }) => {
+    const q = new URLSearchParams()
+    if (params.range) q.set('range', params.range)
+    if (params.source) q.set('source', params.source)
+    if (params.network) q.set('network', params.network)
+    return request<AccessLogAnalytics>(`/api/admin/access-logs/analytics?${q.toString()}`)
+  },
+  getAccessLogRankings: (params: { dimension: string; range?: string; source?: string; network?: string; page?: number; page_size?: number }) => {
+    const q = new URLSearchParams()
+    q.set('dimension', params.dimension)
+    if (params.range) q.set('range', params.range)
+    if (params.source) q.set('source', params.source)
+    if (params.network) q.set('network', params.network)
+    if (params.page) q.set('page', String(params.page))
+    if (params.page_size) q.set('page_size', String(params.page_size))
+    return request<{ dimension: string; items: AccessLogRankingItem[]; total: number; page: number; page_size: number }>(`/api/admin/access-logs/analytics/rankings?${q.toString()}`)
+  },
+  clearAccessLogs: (olderThanDays = 0) =>
+    request<{ ok: boolean; deleted: number }>(`/api/admin/access-logs?older_than_days=${olderThanDays}`, { method: 'DELETE' }),
 
   // 数据备份、导入导出与本地快照
   exportBackup: (opts: BackupExportOptions) =>

@@ -66,6 +66,7 @@ func main() {
 	routerFactory := &router.DefaultFactory{Cipher: cipher}
 	orch := orchestrator.New(st, nginxMgr, acmeMgr, routerFactory)
 	sched := scheduler.New(st, acmeMgr, nginxMgr, orch)
+	sched.SetAccessLogIngestor(nginx.NewAccessLogIngestor(st, cfg), cfg.AccessLogRetentionDays)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

@@ -20,6 +20,14 @@ const require2FA = ref(auth.pending2FA)
 const loading = ref(false)
 const errorMsg = ref('')
 
+function resolvePostLoginRedirect(): string {
+  const raw = (route.query.redirect as string) || ''
+  if (raw.startsWith('/admin') && !auth.canAccessAdmin) {
+    return '/'
+  }
+  return raw || (auth.canAccessAdmin ? '/admin/dashboard' : '/')
+}
+
 async function handleLogin() {
   loading.value = true
   errorMsg.value = ''
@@ -30,8 +38,7 @@ async function handleLogin() {
       return
     }
     await auth.refresh()
-    const redirect = (route.query.redirect as string) || (auth.isAdmin ? '/admin/dashboard' : '/')
-    router.push(redirect)
+    router.push(resolvePostLoginRedirect())
   } catch (e: any) {
     errorMsg.value = e.message || L('登录失败', 'Sign in failed')
   } finally {
@@ -45,8 +52,7 @@ async function handleVerify2FA() {
   try {
     await api.verify2FA(totpCode.value)
     await auth.refresh()
-    const redirect = (route.query.redirect as string) || (auth.isAdmin ? '/admin/dashboard' : '/')
-    router.push(redirect)
+    router.push(resolvePostLoginRedirect())
   } catch (e: any) {
     errorMsg.value = e.message || L('2FA 验证失败', '2FA verification failed')
   } finally {

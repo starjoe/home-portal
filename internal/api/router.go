@@ -1,8 +1,11 @@
 package api
 
 import (
+	"fmt"
+	"html"
 	"io/fs"
 	"net/http"
+	"path"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -37,12 +40,22 @@ func NewRouter(
 	if len(cfg.TrustedProxies) > 0 {
 		_ = r.SetTrustedProxies(cfg.TrustedProxies)
 	}
+	accessRecorder := middleware.NewAccessLogRecorder(st, cfg)
+	r.Use(accessRecorder.Middleware())
 
 	authH := NewAuthHandler(st, cipher, cfg)
 	portalH := NewPortalHandler(st, cfg)
 	svcH := NewServiceHandler(st, orch, sched)
 	infraH := NewInfraHandler(st, cipher, acmeMgr, nginxMgr, rf, orch)
 	adminH := NewAdminHandler(st)
+	var logIngestor *nginx.AccessLogIngestor
+	if sched != nil {
+		logIngestor = sched.AccessLogIngestor()
+	}
+	if logIngestor == nil {
+		logIngestor = nginx.NewAccessLogIngestor(st, cfg)
+	}
+	accessLogH := NewAccessLogHandler(st, logIngestor)
 	backupMgr := backup.NewManager(cfg, st, cipher, nginxMgr)
 	backupH := NewBackupHandler(cfg, backupMgr, st)
 
@@ -95,6 +108,10 @@ func NewRouter(
 			adminGroup.DELETE("/users/:id", adminH.DeleteUser)
 
 			adminGroup.GET("/audit-logs", adminH.ListAuditLogs)
+			adminGroup.GET("/access-logs", accessLogH.List)
+			adminGroup.GET("/access-logs/analytics", accessLogH.Analytics)
+			adminGroup.GET("/access-logs/analytics/rankings", accessLogH.Rankings)
+			adminGroup.DELETE("/access-logs", accessLogH.Clear)
 
 			adminGroup.GET("/services", svcH.List)
 			adminGroup.POST("/services", svcH.Create)
@@ -157,6 +174,31 @@ func NewRouter(
 					return
 				}
 			}
+			cleanPath := path.Clean("/" + reqPath)
+			if cleanPath == "/admin" || strings.HasPrefix(cleanPath, "/admin/") || cleanPath == "/setup" || strings.HasPrefix(cleanPath, "/setup/") {
+				allowed, _, _, denyStatus, clientIP := middleware.CheckAdminLANAccess(c, st, cfg)
+				if !allowed {
+					accept := strings.ToLower(c.GetHeader("Accept"))
+					wantsJSON := strings.Contains(accept, "application/json") && !strings.Contains(accept, "text/html")
+					if denyStatus == http.StatusNotFound {
+						if wantsJSON {
+							c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+						} else {
+							c.String(http.StatusNotFound, "404 page not found")
+						}
+						return
+					}
+					if wantsJSON {
+						c.JSON(http.StatusForbidden, gin.H{
+							"error":     "管理后台已启用内网隔离，仅允许局域网/白名单网段访问",
+							"client_ip": clientIP,
+						})
+						return
+					}
+					c.Data(http.StatusForbidden, "text/html; charset=utf-8", []byte(renderAdminLANBlockedHTML(clientIP)))
+					return
+				}
+			}
 			indexBytes, readErr := fs.ReadFile(distSub, "index.html")
 			if readErr != nil {
 				c.String(http.StatusOK, "HomeLab Portal API is running (frontend dist not built yet).")
@@ -167,4 +209,53 @@ func NewRouter(
 	}
 
 	return r
+}
+
+func renderAdminLANBlockedHTML(clientIP string) string {
+	escapedIP := html.EscapeString(clientIP)
+	return fmt.Sprintf(`<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>403 - 仅限局域网访问</title>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
+      background: #09090b; color: #f4f4f5;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+    }
+    .card {
+      max-width: 440px; width: 100%%; padding: 28px; border-radius: 16px;
+      background: #111114; border: 1px solid rgba(255,255,255,.09);
+      box-shadow: 0 20px 50px rgba(0,0,0,.45);
+    }
+    .badge {
+      display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: rgba(244,63,94,.14); color: #fda4af; border: 1px solid rgba(244,63,94,.3);
+    }
+    h1 { margin: 14px 0 8px; font-size: 19px; font-weight: 700; }
+    p { margin: 0 0 14px; font-size: 14px; line-height: 1.6; color: #a1a1aa; }
+    .ip {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+      color: #e4e4e7; background: #18181d; border: 1px solid rgba(255,255,255,.08);
+      padding: 8px 12px; border-radius: 10px; margin-bottom: 18px;
+    }
+    a.btn {
+      display: inline-block; padding: 9px 16px; border-radius: 10px; text-decoration: none;
+      font-size: 13px; font-weight: 600; background: #38bdf8; color: #09090b;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <span class="badge">403 Forbidden</span>
+    <h1>管理后台仅限局域网/白名单访问</h1>
+    <p>当前访问来源不在内网隔离白名单网段内，已拒绝加载基础设施管理控制台。</p>
+    <div class="ip">来源 IP: %s</div>
+    <a class="btn" href="/">返回门户首页</a>
+  </main>
+</body>
+</html>`, escapedIP)
 }

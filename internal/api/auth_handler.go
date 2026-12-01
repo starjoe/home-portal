@@ -41,18 +41,17 @@ func (h *AuthHandler) Status(c *gin.Context) {
 
 	user := middleware.CurrentUser(c)
 	sess := middleware.CurrentSession(c)
-	isLAN := true
-	if settings != nil && settings.AdminAllowCIDRs != "" {
-		isLAN = middleware.IsIPInCIDRCSV(middleware.RealClientIP(c), settings.AdminAllowCIDRs)
-	}
+	allowed, isLAN, lanOnly, _, _ := middleware.CheckAdminLANAccess(c, h.store, h.cfg)
 
 	c.JSON(http.StatusOK, gin.H{
-		"initialized":   cnt > 0,
-		"authenticated": user != nil && sess != nil && !sess.Pending2FA,
-		"pending_2fa":   sess != nil && sess.Pending2FA,
-		"user":          user,
-		"site_title":    siteTitle,
-		"is_lan":        isLAN,
+		"initialized":    cnt > 0,
+		"authenticated":  user != nil && sess != nil && !sess.Pending2FA,
+		"pending_2fa":    sess != nil && sess.Pending2FA,
+		"user":           user,
+		"site_title":     siteTitle,
+		"is_lan":         isLAN,
+		"admin_lan_only": lanOnly,
+		"admin_allowed":  allowed,
 	})
 }
 

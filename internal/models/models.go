@@ -68,6 +68,12 @@ const (
 	AuditFailed  = "failed"
 )
 
+// 访问日志来源
+const (
+	AccessLogSourcePortal = "portal"
+	AccessLogSourceNginx  = "nginx"
+)
+
 // User 用户账号模型
 type User struct {
 	ID                int64     `json:"id"`
@@ -348,4 +354,25 @@ type AuditLog struct {
 	Status     string    `json:"status"`
 	DetailJSON string    `json:"detail_json"`
 	CreatedAt  time.Time `json:"created_at"`
+}
+
+// AccessLog 门户与 Nginx 反向代理访问日志模型
+type AccessLog struct {
+	ID           int64     `json:"id"`
+	Source       string    `json:"source"`
+	ServiceID    int64     `json:"service_id"`
+	ServiceName  string    `json:"service_name"`
+	Host         string    `json:"host"`
+	Method       string    `json:"method"`
+	Path         string    `json:"path"`
+	StatusCode   int       `json:"status_code"`
+	BytesSent    int64     `json:"bytes_sent"`
+	LatencyMs    int64     `json:"latency_ms"`
+	ClientIP     string    `json:"client_ip"`
+	IsLAN        bool      `json:"is_lan"`
+	Username     string    `json:"username"`
+	Referer      string    `json:"referer"`
+	UserAgent    string    `json:"user_agent"`
+	UpstreamAddr string    `json:"upstream_addr"`
+	CreatedAt    time.Time `json:"created_at"`
 }

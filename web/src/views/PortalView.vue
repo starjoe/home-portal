@@ -714,7 +714,7 @@ const showBookmarkSection = computed(
         </div>
 
         <RouterLink
-          v-if="auth.isAdmin && auth.isLAN"
+          v-if="auth.canAccessAdmin"
           to="/admin/dashboard"
           :class="['hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[13px] font-medium backdrop-blur-md transition-[background-color,border-color,color] duration-150', activeTheme.subtleBtn]"
         >
@@ -754,7 +754,7 @@ const showBookmarkSection = computed(
         <div class="flex flex-wrap items-center gap-2">
           <LanguageToggle variant="adaptive" compact :btn-class="activeTheme.subtleBtn" />
           <RouterLink
-            v-if="auth.isAdmin && auth.isLAN"
+            v-if="auth.canAccessAdmin"
             to="/admin/dashboard"
             @click="mobileMenuOpen = false"
             :class="['inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[13px] font-medium', activeTheme.subtleBtn]"

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { Server, Globe, ShieldAlert, Router as RouterIcon, ArrowRight, Plus, ExternalLink, ShieldCheck, Layers } from 'lucide-vue-next'
+import { Server, Globe, ShieldAlert, Router as RouterIcon, ArrowRight, Plus, ShieldCheck, Layers } from 'lucide-vue-next'
 import { api, type AuditLog } from '@/api/client'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { L, formatDateTime } from '@/i18n'
 
 const loading = ref(true)
+const errMsg = ref('')
 const stats = ref<any>({
   total_services: 0,
   online_services: 0,
@@ -28,6 +29,8 @@ onMounted(async () => {
     const res = await api.dashboard()
     stats.value = res.stats
     recentAudits.value = res.recent_audits || []
+  } catch (e: any) {
+    errMsg.value = e?.message || L('加载概览数据失败', 'Failed to load dashboard data')
   } finally {
     loading.value = false
   }
@@ -45,15 +48,15 @@ onMounted(async () => {
         </p>
       </div>
       <div class="flex items-center gap-2.5">
-        <RouterLink to="/" class="hl-btn hl-btn-secondary">
-          <ExternalLink class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{{ L('打开门户首页', 'Open Portal') }}</span>
-        </RouterLink>
         <RouterLink to="/admin/services" class="hl-btn hl-btn-primary">
           <Plus class="h-4 w-4" aria-hidden="true" />
           <span>{{ L('编排服务', 'Manage Services') }}</span>
         </RouterLink>
       </div>
+    </div>
+
+    <div v-if="errMsg" role="alert" class="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-[13px] text-rose-200">
+      {{ errMsg }}
     </div>
 
     <!-- 4 项核心指标卡片 -->

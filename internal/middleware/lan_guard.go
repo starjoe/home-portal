@@ -11,14 +11,14 @@ import (
 	"homelab-portal/internal/store"
 )
 
-// LANGuard 强制限制管理面接口只能从局域网或白名单 CIDR 访问，防止公网暴露运维后台
-func LANGuard(st *store.Store, cfg *config.Config) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		lanOnly := cfg.AdminLANOnly
-		allowCSV := strings.Join(cfg.AdminAllowCIDRs, ",")
-		denyStatus := cfg.AdminDenyStatus
+// CheckAdminLANAccess 统一校验当前请求是否满足管理面内网/白名单隔离策略
+func CheckAdminLANAccess(c *gin.Context, st *store.Store, cfg *config.Config) (allowed bool, isLAN bool, lanOnly bool, denyStatus int, clientIP string) {
+	lanOnly = cfg.AdminLANOnly
+	allowCSV := strings.Join(cfg.AdminAllowCIDRs, ",")
+	denyStatus = cfg.AdminDenyStatus
 
-		if settings, err := st.GetSettings(c.Request.Context()); err == nil {
+	if st != nil {
+		if settings, err := st.GetSettings(c.Request.Context()); err == nil && settings != nil {
 			lanOnly = settings.AdminLANOnly
 			if strings.TrimSpace(settings.AdminAllowCIDRs) != "" {
 				allowCSV = settings.AdminAllowCIDRs
@@ -27,14 +27,19 @@ func LANGuard(st *store.Store, cfg *config.Config) gin.HandlerFunc {
 				denyStatus = settings.AdminDenyStatus
 			}
 		}
+	}
 
-		if !lanOnly {
-			c.Next()
-			return
-		}
+	clientIP = RealClientIP(c)
+	isLAN = IsIPInCIDRCSV(clientIP, allowCSV)
+	allowed = !lanOnly || isLAN
+	return allowed, isLAN, lanOnly, denyStatus, clientIP
+}
 
-		clientIP := RealClientIP(c)
-		if IsIPInCIDRCSV(clientIP, allowCSV) {
+// LANGuard 强制限制管理面接口只能从局域网或白名单 CIDR 访问，防止公网暴露运维后台
+func LANGuard(st *store.Store, cfg *config.Config) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		allowed, _, _, denyStatus, clientIP := CheckAdminLANAccess(c, st, cfg)
+		if allowed {
 			c.Next()
 			return
 		}

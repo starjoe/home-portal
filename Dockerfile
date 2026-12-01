@@ -28,6 +28,7 @@ ENV TZ=Asia/Shanghai \
     HOMELAB_DATA_DIR=/data \
     HOMELAB_NGINX_CONF_DIR=/etc/nginx/conf.d \
     HOMELAB_NGINX_STREAM_DIR=/etc/nginx/stream.d \
+    HOMELAB_NGINX_ACCESS_LOG=/var/log/nginx/homelab-access.log \
     HOMELAB_NGINX_BIN=/usr/sbin/nginx
 
 COPY deploy/nginx/nginx.conf /etc/nginx/nginx.conf

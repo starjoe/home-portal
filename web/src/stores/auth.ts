@@ -10,8 +10,11 @@ export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null)
   const siteTitle = ref('家庭网络门户')
   const isLAN = ref(true)
+  const adminLanOnly = ref(true)
+  const adminAllowed = ref(true)
 
   const isAdmin = computed(() => authenticated.value && user.value?.role === 'admin')
+  const canAccessAdmin = computed(() => isAdmin.value && adminAllowed.value)
 
   async function refresh() {
     const status = await api.authStatus()
@@ -21,6 +24,8 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = status.user
     siteTitle.value = status.site_title || '家庭网络门户'
     isLAN.value = status.is_lan
+    adminLanOnly.value = status.admin_lan_only ?? true
+    adminAllowed.value = status.admin_allowed ?? (!adminLanOnly.value || status.is_lan)
     loaded.value = true
     return status
   }
@@ -40,7 +45,10 @@ export const useAuthStore = defineStore('auth', () => {
     user,
     siteTitle,
     isLAN,
+    adminLanOnly,
+    adminAllowed,
     isAdmin,
+    canAccessAdmin,
     refresh,
     logout,
   }
