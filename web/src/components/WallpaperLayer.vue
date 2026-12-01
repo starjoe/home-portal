@@ -5,6 +5,7 @@ import { BUILTIN_WALLPAPERS, type WallpaperConfig } from '@/utils/portalNav'
 const props = defineProps<{
   wallpaper: WallpaperConfig
   localBlobUrl: string
+  bingImageUrl?: string
   isDark: boolean
 }>()
 
@@ -18,7 +19,7 @@ const imageSrc = computed(() => {
       return found ? found.dataUrl : BUILTIN_WALLPAPERS[0].dataUrl
     }
     case 'bing':
-      return `/api/portal/wallpaper/bing/image?idx=${props.wallpaper.bingIdx}`
+      return props.bingImageUrl || `/api/portal/wallpaper/bing/image?idx=${props.wallpaper.bingIdx}`
     case 'url':
       return props.wallpaper.customUrl || ''
     case 'local':

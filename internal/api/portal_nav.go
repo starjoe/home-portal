@@ -26,6 +26,7 @@ const (
 	maxPersonalPrefsBytes = 512 * 1024
 	maxBingImageBytes     = 8 * 1024 * 1024
 	maxSiteCacheEntries   = 200
+	bingRefreshCooldown   = 3 * time.Second
 )
 
 var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
@@ -51,6 +52,7 @@ type bingArchiveEntry struct {
 type cachedBingImage struct {
 	data        []byte
 	contentType string
+	assetKey    string
 	expiresAt   time.Time
 }
 
@@ -130,18 +132,30 @@ func isBlockedPublicTargetIP(ip netip.Addr) bool {
 	return false
 }
 
-// BingWallpapers 获取近 8 天必应每日一图列表（带 2 小时内存缓存，离线时优雅降级）
-func (h *PortalHandler) BingWallpapers(c *gin.Context) {
-	entries, err := h.ensureBingArchive(c.Request.Context())
-	if err != nil {
-		c.JSON(http.StatusOK, gin.H{
-			"items":   []BingWallpaperItem{},
-			"offline": true,
-			"error":   err.Error(),
-		})
-		return
+func bingArchiveEqual(a, b []bingArchiveEntry) bool {
+	if len(a) != len(b) {
+		return false
 	}
+	for i := range a {
+		if a[i].StartDate != b[i].StartDate ||
+			a[i].Title != b[i].Title ||
+			a[i].URLBase != b[i].URLBase ||
+			a[i].RawURL != b[i].RawURL {
+			return false
+		}
+	}
+	return true
+}
 
+func buildBingImageURL(idx int, startDate string, revision int64) string {
+	ver := fmt.Sprintf("r%d", revision)
+	if startDate != "" {
+		ver = fmt.Sprintf("%s-%d", startDate, revision)
+	}
+	return fmt.Sprintf("/api/portal/wallpaper/bing/image?idx=%d&v=%s", idx, url.QueryEscape(ver))
+}
+
+func buildBingWallpaperItems(entries []bingArchiveEntry, revision int64) []BingWallpaperItem {
 	items := make([]BingWallpaperItem, 0, len(entries))
 	for _, entry := range entries {
 		items = append(items, BingWallpaperItem{
@@ -149,12 +163,52 @@ func (h *PortalHandler) BingWallpapers(c *gin.Context) {
 			StartDate: entry.StartDate,
 			Title:     entry.Title,
 			Copyright: entry.Copyright,
-			ImageURL:  fmt.Sprintf("/api/portal/wallpaper/bing/image?idx=%d", entry.Idx),
+			ImageURL:  buildBingImageURL(entry.Idx, entry.StartDate, revision),
 		})
 	}
+	return items
+}
+
+// BingWallpapers 获取近 8 天必应每日一图列表（带 2 小时内存缓存，支持 refresh=1 强制刷新，离线时优雅降级）
+func (h *PortalHandler) BingWallpapers(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	forceRefresh := c.Query("refresh") == "1" || strings.EqualFold(c.Query("refresh"), "true")
+
+	entries, revision, updatedAt, refreshed, err := h.ensureBingArchive(c.Request.Context(), forceRefresh)
+	if err != nil {
+		h.bingMu.RLock()
+		var fallbackEntries []bingArchiveEntry
+		if len(h.bingItems) > 0 {
+			fallbackEntries = make([]bingArchiveEntry, len(h.bingItems))
+			copy(fallbackEntries, h.bingItems)
+		}
+		fallbackRevision := h.bingRevision
+		fallbackUpdatedAt := h.bingUpdatedAt
+		h.bingMu.RUnlock()
+
+		items := []BingWallpaperItem{}
+		if len(fallbackEntries) > 0 {
+			items = buildBingWallpaperItems(fallbackEntries, fallbackRevision)
+		}
+		resp := gin.H{
+			"items":     items,
+			"offline":   true,
+			"refreshed": false,
+			"error":     err.Error(),
+		}
+		if !fallbackUpdatedAt.IsZero() {
+			resp["updated_at"] = fallbackUpdatedAt.UTC().Format(time.RFC3339)
+		}
+		c.JSON(http.StatusOK, resp)
+		return
+	}
+
+	items := buildBingWallpaperItems(entries, revision)
 	c.JSON(http.StatusOK, gin.H{
-		"items":   items,
-		"offline": false,
+		"items":      items,
+		"offline":    false,
+		"refreshed":  refreshed,
+		"updated_at": updatedAt.UTC().Format(time.RFC3339),
 	})
 }
 
@@ -166,25 +220,17 @@ func (h *PortalHandler) BingWallpaperImage(c *gin.Context) {
 		return
 	}
 
-	now := time.Now()
-	h.bingMu.RLock()
-	cached, exists := h.bingImages[idx]
-	h.bingMu.RUnlock()
-	if exists && now.Before(cached.expiresAt) {
-		c.Header("Cache-Control", "public, max-age=7200")
-		c.Data(http.StatusOK, cached.contentType, cached.data)
-		return
-	}
-
-	entries, err := h.ensureBingArchive(c.Request.Context())
+	entries, _, _, _, err := h.ensureBingArchive(c.Request.Context(), false)
 	if err != nil {
 		c.Status(http.StatusBadGateway)
 		return
 	}
 
 	var targetPath string
+	var startDate string
 	for _, entry := range entries {
 		if entry.Idx == idx {
+			startDate = entry.StartDate
 			if entry.URLBase != "" {
 				targetPath = entry.URLBase + "_1920x1080.jpg"
 			} else {
@@ -195,6 +241,23 @@ func (h *PortalHandler) BingWallpaperImage(c *gin.Context) {
 	}
 	if targetPath == "" {
 		c.Status(http.StatusNotFound)
+		return
+	}
+
+	assetKey := startDate + "|" + targetPath
+	forceRefresh := c.Query("refresh") == "1" || strings.EqualFold(c.Query("refresh"), "true")
+	cacheControl := "no-cache"
+	if strings.TrimSpace(c.Query("v")) != "" {
+		cacheControl = "public, max-age=7200"
+	}
+
+	now := time.Now()
+	h.bingMu.RLock()
+	cached, exists := h.bingImages[idx]
+	h.bingMu.RUnlock()
+	if !forceRefresh && exists && now.Before(cached.expiresAt) && cached.assetKey == assetKey {
+		c.Header("Cache-Control", cacheControl)
+		c.Data(http.StatusOK, cached.contentType, cached.data)
 		return
 	}
 
@@ -214,22 +277,28 @@ func (h *PortalHandler) BingWallpaperImage(c *gin.Context) {
 	h.bingImages[idx] = cachedBingImage{
 		data:        data,
 		contentType: ct,
+		assetKey:    assetKey,
 		expiresAt:   now.Add(2 * time.Hour),
 	}
 	h.bingMu.Unlock()
 
-	c.Header("Cache-Control", "public, max-age=7200")
+	c.Header("Cache-Control", cacheControl)
 	c.Data(http.StatusOK, ct, data)
 }
 
-func (h *PortalHandler) ensureBingArchive(ctx context.Context) ([]bingArchiveEntry, error) {
+func (h *PortalHandler) ensureBingArchive(ctx context.Context, forceRefresh bool) ([]bingArchiveEntry, int64, time.Time, bool, error) {
 	now := time.Now()
 	h.bingMu.RLock()
-	if len(h.bingItems) > 0 && now.Before(h.bingExpiresAt) {
+	hasCache := len(h.bingItems) > 0
+	cacheValid := hasCache && now.Before(h.bingExpiresAt)
+	inCooldown := forceRefresh && !h.bingLastForceAt.IsZero() && now.Sub(h.bingLastForceAt) < bingRefreshCooldown
+	if (inCooldown && cacheValid) || (!forceRefresh && cacheValid) {
 		out := make([]bingArchiveEntry, len(h.bingItems))
 		copy(out, h.bingItems)
+		rev := h.bingRevision
+		updatedAt := h.bingUpdatedAt
 		h.bingMu.RUnlock()
-		return out, nil
+		return out, rev, updatedAt, false, nil
 	}
 	h.bingMu.RUnlock()
 
@@ -241,24 +310,24 @@ func (h *PortalHandler) ensureBingArchive(ctx context.Context) ([]bingArchiveEnt
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, 0, time.Time{}, false, err
 	}
 	req.Header.Set("User-Agent", portalProbeUserAgent)
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := h.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("无法连接必应壁纸服务: %w", err)
+		return nil, 0, time.Time{}, false, fmt.Errorf("无法连接必应壁纸服务: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("必应壁纸服务响应异常 (%d)", resp.StatusCode)
+		return nil, 0, time.Time{}, false, fmt.Errorf("必应壁纸服务响应异常 (%d)", resp.StatusCode)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
 	if err != nil {
-		return nil, err
+		return nil, 0, time.Time{}, false, err
 	}
 
 	var parsed struct {
@@ -271,10 +340,10 @@ func (h *PortalHandler) ensureBingArchive(ctx context.Context) ([]bingArchiveEnt
 		} `json:"images"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("解析必应壁纸数据失败: %w", err)
+		return nil, 0, time.Time{}, false, fmt.Errorf("解析必应壁纸数据失败: %w", err)
 	}
 	if len(parsed.Images) == 0 {
-		return nil, errors.New("未获取到必应壁纸条目")
+		return nil, 0, time.Time{}, false, errors.New("未获取到必应壁纸条目")
 	}
 
 	entries := make([]bingArchiveEntry, 0, len(parsed.Images))
@@ -297,13 +366,26 @@ func (h *PortalHandler) ensureBingArchive(ctx context.Context) ([]bingArchiveEnt
 	}
 
 	h.bingMu.Lock()
+	changed := !bingArchiveEqual(h.bingItems, entries)
+	if h.bingRevision == 0 {
+		h.bingRevision = 1
+	} else if forceRefresh || changed {
+		h.bingRevision++
+		clear(h.bingImages)
+	}
 	h.bingItems = entries
 	h.bingExpiresAt = now.Add(2 * time.Hour)
+	h.bingUpdatedAt = now
+	if forceRefresh {
+		h.bingLastForceAt = now
+	}
+	rev := h.bingRevision
+	updatedAt := h.bingUpdatedAt
 	h.bingMu.Unlock()
 
 	out := make([]bingArchiveEntry, len(entries))
 	copy(out, entries)
-	return out, nil
+	return out, rev, updatedAt, true, nil
 }
 
 func resolveBingAssetURL(baseRaw, assetPath string) (string, error) {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   Palette, Image as ImageIcon, Sparkles, Globe, Upload, Check,
   Trash2, AlertCircle, RefreshCw, LayoutGrid, Rows3, Monitor
@@ -53,6 +53,7 @@ const emit = defineEmits<{
   (e: 'update:showClock', val: boolean): void
   (e: 'update:translateProvider', val: TranslateProviderId): void
   (e: 'update:wallpaper', next: WallpaperConfig): void
+  (e: 'bing-updated', items: BingWallpaperItem[]): void
   (e: 'upload-local', file: File): void
   (e: 'clear-local'): void
 }>()
@@ -62,10 +63,32 @@ const wpSourceTab = ref<WallpaperMode>(props.wallpaper.mode)
 const bingItems = ref<BingWallpaperItem[]>([])
 const bingLoading = ref(false)
 const bingOffline = ref(false)
+const bingRefreshHint = ref('')
+const bingRefreshIsError = ref(false)
+let bingHintTimer: ReturnType<typeof setTimeout> | null = null
 const customUrlInput = ref(props.wallpaper.customUrl || '')
 const urlError = ref('')
 const uploadError = ref('')
 const fileInputEl = ref<HTMLInputElement | null>(null)
+
+function clearRefreshHintTimer() {
+  if (bingHintTimer !== null) {
+    clearTimeout(bingHintTimer)
+    bingHintTimer = null
+  }
+}
+
+function setBingRefreshHint(text: string, isError = false) {
+  clearRefreshHintTimer()
+  bingRefreshHint.value = text
+  bingRefreshIsError.value = isError
+  if (!isError && text) {
+    bingHintTimer = setTimeout(() => {
+      bingRefreshHint.value = ''
+      bingHintTimer = null
+    }, 3500)
+  }
+}
 
 watch(
   () => [props.open, props.initialTab] as const,
@@ -76,8 +99,11 @@ watch(
     customUrlInput.value = props.wallpaper.customUrl || ''
     urlError.value = ''
     uploadError.value = ''
+    clearRefreshHintTimer()
+    bingRefreshHint.value = ''
+    bingRefreshIsError.value = false
     if (bingItems.value.length === 0) {
-      void fetchBingList()
+      void fetchBingList(false)
     }
   }
 )
@@ -113,15 +139,51 @@ const wpTabs = computed<{ key: WallpaperMode; label: string; icon: any }[]>(() =
 
 const isCustomOrLocalTab = computed(() => wpSourceTab.value === 'url' || wpSourceTab.value === 'local')
 
-async function fetchBingList() {
+async function fetchBingList(force = false) {
+  if (bingLoading.value) return
   bingLoading.value = true
+  if (force) {
+    clearRefreshHintTimer()
+    bingRefreshHint.value = ''
+    bingRefreshIsError.value = false
+  }
+  const prevSig = bingItems.value.map((i) => `${i.startdate}:${i.title}`).join('|')
   try {
-    const res = await api.portalBingWallpapers()
-    bingItems.value = res.items || []
-    bingOffline.value = Boolean(res.offline)
+    const res = await api.portalBingWallpapers(force ? { refresh: true } : undefined)
+    const nextItems = res.items || []
+    if (nextItems.length > 0) {
+      bingItems.value = nextItems
+      emit('bing-updated', nextItems)
+    }
+    if (res.offline) {
+      if (bingItems.value.length > 0) {
+        bingOffline.value = false
+        setBingRefreshHint(L('刷新失败，已保留缓存', 'Refresh failed; showing cache'), true)
+      } else {
+        bingItems.value = []
+        bingOffline.value = true
+      }
+    } else {
+      bingOffline.value = false
+      if (nextItems.length === 0) {
+        bingItems.value = []
+      }
+      if (force) {
+        const nextSig = nextItems.map((i) => `${i.startdate}:${i.title}`).join('|')
+        if (nextSig !== prevSig) {
+          setBingRefreshHint(L('已更新至最新壁纸', 'Updated to latest'))
+        } else {
+          setBingRefreshHint(L('已是最新壁纸', 'Already up to date'))
+        }
+      }
+    }
   } catch {
-    bingItems.value = []
-    bingOffline.value = true
+    if (force && bingItems.value.length > 0) {
+      setBingRefreshHint(L('刷新失败，请稍后重试', 'Refresh failed, try again later'), true)
+    } else {
+      bingItems.value = []
+      bingOffline.value = true
+    }
   } finally {
     bingLoading.value = false
   }
@@ -186,8 +248,12 @@ function handleFileChange(e: Event) {
 
 onMounted(() => {
   if (props.open && bingItems.value.length === 0) {
-    void fetchBingList()
+    void fetchBingList(false)
   }
+})
+
+onUnmounted(() => {
+  clearRefreshHintTimer()
 })
 </script>
 
@@ -427,17 +493,27 @@ onMounted(() => {
 
         <!-- 必应每日一图 -->
         <div v-else-if="wpSourceTab === 'bing'" class="space-y-3">
-          <div class="flex items-center justify-between text-[13px]">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[13px]">
             <span style="color: var(--hl-text-secondary);">{{ L('来自 Bing 中国每日精选壁纸（服务端自动代理与缓存）', 'Daily wallpapers from Bing (proxied & cached by server)') }}</span>
-            <button
-              type="button"
-              @click="fetchBingList"
-              class="inline-flex items-center gap-1.5 text-[13px] font-medium hover:underline cursor-pointer"
-              style="color: var(--brand-accent);"
-            >
-              <RefreshCw :class="['h-3.5 w-3.5', bingLoading ? 'animate-spin' : '']" aria-hidden="true" />
-              <span>{{ L('刷新', 'Refresh') }}</span>
-            </button>
+            <div class="flex items-center gap-2.5">
+              <span
+                v-if="bingRefreshHint"
+                aria-live="polite"
+                :class="['text-xs font-medium', bingRefreshIsError ? 'text-amber-400' : 'text-emerald-400']"
+              >
+                {{ bingRefreshHint }}
+              </span>
+              <button
+                type="button"
+                :disabled="bingLoading"
+                @click="fetchBingList(true)"
+                class="inline-flex items-center gap-1.5 text-[13px] font-medium hover:underline cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                style="color: var(--brand-accent);"
+              >
+                <RefreshCw :class="['h-3.5 w-3.5', bingLoading ? 'animate-spin' : '']" aria-hidden="true" />
+                <span>{{ bingLoading ? L('刷新中...', 'Refreshing...') : L('刷新', 'Refresh') }}</span>
+              </button>
+            </div>
           </div>
 
           <div v-if="bingLoading && bingItems.length === 0" class="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -481,7 +557,7 @@ onMounted(() => {
               </div>
               <div class="px-2.5 py-2" style="background-color: var(--hl-surface-2);">
                 <div class="truncate text-xs font-medium" style="color: var(--hl-text);">{{ item.title }}</div>
-                <div class="text-[11px] tabular-nums" style="color: var(--hl-text-muted);">{{ item.idx === 0 ? L('今日', 'Today') : item.startdate }}</div>
+                <div class="text-[11px] tabular-nums" style="color: var(--hl-text-muted);">{{ item.idx === 0 ? (item.startdate ? `${L('今日', 'Today')} (${item.startdate})` : L('今日', 'Today')) : item.startdate }}</div>
               </div>
             </button>
           </div>

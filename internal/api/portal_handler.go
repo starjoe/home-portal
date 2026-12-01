@@ -29,6 +29,9 @@ type PortalHandler struct {
 	bingMu           sync.RWMutex
 	bingItems        []bingArchiveEntry
 	bingExpiresAt    time.Time
+	bingRevision     int64
+	bingUpdatedAt    time.Time
+	bingLastForceAt  time.Time
 	bingImages       map[int]cachedBingImage
 	siteCacheMu      sync.RWMutex
 	siteFaviconCache map[string]cachedSiteFavicon

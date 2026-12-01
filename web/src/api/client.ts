@@ -579,7 +579,16 @@ export const api = {
   getDefaultPortalNav: () => request<DefaultPortalNavResponse>('/api/portal/default-nav'),
   portalServices: () => request<{ site_title: string; ddns_domain: string; services: PortalService[] }>('/api/portal/services'),
   portalServicePreview: (id: number) => request<ServicePreviewMeta>(`/api/portal/services/${id}/preview`),
-  portalBingWallpapers: () => request<{ items: BingWallpaperItem[]; offline?: boolean; error?: string }>('/api/portal/wallpaper/bing'),
+  portalBingWallpapers: (params?: { refresh?: boolean }) => {
+    const suffix = params?.refresh ? '?refresh=1' : ''
+    return request<{
+      items: BingWallpaperItem[]
+      offline?: boolean
+      error?: string
+      refreshed?: boolean
+      updated_at?: string
+    }>(`/api/portal/wallpaper/bing${suffix}`)
+  },
   portalSiteMeta: (url: string) => request<SiteMetaResult>(`/api/portal/site-meta?url=${encodeURIComponent(url)}`),
   getPortalPrefs: () => request<PersonalPrefsResponse>('/api/portal/prefs'),
   savePortalPrefs: (data: unknown) =>

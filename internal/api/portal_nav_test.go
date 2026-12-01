@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -450,5 +452,171 @@ func TestDefaultPortalNavAdminAndPublicFlow(t *testing.T) {
 	_ = json.Unmarshal(wResetCheck.Body.Bytes(), &resetResp)
 	if resetResp.HasData {
 		t.Fatalf("expected has_data=false after DELETE reset")
+	}
+}
+
+func TestBingWallpapersForceRefreshAndImageCacheInvalidation(t *testing.T) {
+	jpgV1 := []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x01}
+	jpgV2 := []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x02, 0x99}
+
+	var archiveHits atomic.Int32
+	var imageHits atomic.Int32
+	var phase atomic.Int32 // 0=day1, 1=day2, 2=upstream502
+	phase.Store(0)
+
+	mockBing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/HPImageArchive.aspx":
+			archiveHits.Add(1)
+			p := phase.Load()
+			if p == 2 {
+				http.Error(w, "upstream unavailable", http.StatusBadGateway)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if p == 0 {
+				_, _ = w.Write([]byte(`{
+					"images": [{
+						"startdate": "20261130",
+						"url": "/th?id=OHR.Day1_1920x1080.jpg",
+						"urlbase": "/th?id=OHR.Day1",
+						"copyright": "Day1 (© Bing)",
+						"title": "旧日壁纸"
+					}]
+				}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{
+				"images": [{
+					"startdate": "20261201",
+					"url": "/th?id=OHR.Day2_1920x1080.jpg",
+					"urlbase": "/th?id=OHR.Day2",
+					"copyright": "Day2 (© Bing)",
+					"title": "今日新壁纸"
+				}]
+			}`))
+		case "/th":
+			imageHits.Add(1)
+			w.Header().Set("Content-Type", "image/jpeg")
+			if strings.Contains(r.URL.RawQuery, "Day2") {
+				_, _ = w.Write(jpgV2)
+			} else {
+				_, _ = w.Write(jpgV1)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockBing.Close()
+
+	cfg := config.Load()
+	st, err := store.Open(":memory:", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	portalH := NewPortalHandler(st, cfg)
+	portalH.bingBaseURL = mockBing.URL
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/api/portal/wallpaper/bing", portalH.BingWallpapers)
+	r.GET("/api/portal/wallpaper/bing/image", portalH.BingWallpaperImage)
+
+	type listRespPayload struct {
+		Items     []BingWallpaperItem `json:"items"`
+		Offline   bool                `json:"offline"`
+		Refreshed bool                `json:"refreshed"`
+		Error     string              `json:"error"`
+		UpdatedAt string              `json:"updated_at"`
+	}
+
+	// 1. 首次请求命中上游，响应头 no-store，image_url 含版本号参数 v=
+	w1 := httptest.NewRecorder()
+	r.ServeHTTP(w1, httptest.NewRequest(http.MethodGet, "/api/portal/wallpaper/bing", nil))
+	if w1.Code != http.StatusOK || w1.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("unexpected status/cache-control: %d %q", w1.Code, w1.Header().Get("Cache-Control"))
+	}
+	var resp1 listRespPayload
+	if err := json.Unmarshal(w1.Body.Bytes(), &resp1); err != nil {
+		t.Fatal(err)
+	}
+	if !resp1.Refreshed || resp1.Offline || len(resp1.Items) != 1 || resp1.Items[0].Title != "旧日壁纸" {
+		t.Fatalf("unexpected first response: %+v", resp1)
+	}
+	if !strings.Contains(resp1.Items[0].ImageURL, "&v=20261130-1") {
+		t.Fatalf("expected versioned image_url, got %q", resp1.Items[0].ImageURL)
+	}
+	if archiveHits.Load() != 1 {
+		t.Fatalf("expected 1 archive hit, got %d", archiveHits.Load())
+	}
+
+	// 2. 再次无参请求命中缓存
+	w2 := httptest.NewRecorder()
+	r.ServeHTTP(w2, httptest.NewRequest(http.MethodGet, "/api/portal/wallpaper/bing", nil))
+	var resp2 listRespPayload
+	_ = json.Unmarshal(w2.Body.Bytes(), &resp2)
+	if resp2.Refreshed || archiveHits.Load() != 1 {
+		t.Fatalf("expected cached response without hitting upstream, got refreshed=%v hits=%d", resp2.Refreshed, archiveHits.Load())
+	}
+
+	// 3. 拉取旧图进内存图片缓存
+	wImg1 := httptest.NewRecorder()
+	r.ServeHTTP(wImg1, httptest.NewRequest(http.MethodGet, resp1.Items[0].ImageURL, nil))
+	if wImg1.Code != http.StatusOK || !bytes.Equal(wImg1.Body.Bytes(), jpgV1) {
+		t.Fatalf("expected jpgV1, got code=%d len=%d", wImg1.Code, wImg1.Body.Len())
+	}
+	if imageHits.Load() != 1 {
+		t.Fatalf("expected 1 image hit, got %d", imageHits.Load())
+	}
+
+	// 4. 切换上游为第二天数据，带 refresh=1 强制刷新并失效旧图片缓存
+	phase.Store(1)
+	w3 := httptest.NewRecorder()
+	r.ServeHTTP(w3, httptest.NewRequest(http.MethodGet, "/api/portal/wallpaper/bing?refresh=1", nil))
+	var resp3 listRespPayload
+	if err := json.Unmarshal(w3.Body.Bytes(), &resp3); err != nil {
+		t.Fatal(err)
+	}
+	if !resp3.Refreshed || archiveHits.Load() != 2 || resp3.Items[0].Title != "今日新壁纸" {
+		t.Fatalf("expected refreshed day2 response, got %+v hits=%d", resp3, archiveHits.Load())
+	}
+	if resp3.Items[0].ImageURL == resp1.Items[0].ImageURL || !strings.Contains(resp3.Items[0].ImageURL, "&v=20261201-2") {
+		t.Fatalf("expected updated image_url, got %q", resp3.Items[0].ImageURL)
+	}
+
+	wImg2 := httptest.NewRecorder()
+	r.ServeHTTP(wImg2, httptest.NewRequest(http.MethodGet, resp3.Items[0].ImageURL, nil))
+	if wImg2.Code != http.StatusOK || !bytes.Equal(wImg2.Body.Bytes(), jpgV2) {
+		t.Fatalf("expected jpgV2 after refresh, got code=%d len=%d", wImg2.Code, wImg2.Body.Len())
+	}
+	if imageHits.Load() != 2 {
+		t.Fatalf("expected 2 image hits, got %d", imageHits.Load())
+	}
+
+	// 5. 冷却期内立刻再次 refresh=1 应返回缓存，不打上游
+	wCooldown := httptest.NewRecorder()
+	r.ServeHTTP(wCooldown, httptest.NewRequest(http.MethodGet, "/api/portal/wallpaper/bing?refresh=1", nil))
+	var respCooldown listRespPayload
+	_ = json.Unmarshal(wCooldown.Body.Bytes(), &respCooldown)
+	if respCooldown.Refreshed || archiveHits.Load() != 2 {
+		t.Fatalf("expected cooldown cache hit, got refreshed=%v hits=%d", respCooldown.Refreshed, archiveHits.Load())
+	}
+
+	// 6. 冷却期过后上游故障，refresh=1 应优雅降级并保留旧缓存条目
+	portalH.bingMu.Lock()
+	portalH.bingLastForceAt = time.Now().Add(-10 * time.Second)
+	portalH.bingMu.Unlock()
+	phase.Store(2)
+
+	wErr := httptest.NewRecorder()
+	r.ServeHTTP(wErr, httptest.NewRequest(http.MethodGet, "/api/portal/wallpaper/bing?refresh=1", nil))
+	var respErr listRespPayload
+	if err := json.Unmarshal(wErr.Body.Bytes(), &respErr); err != nil {
+		t.Fatal(err)
+	}
+	if wErr.Code != http.StatusOK || !respErr.Offline || respErr.Error == "" || len(respErr.Items) != 1 || respErr.Items[0].Title != "今日新壁纸" {
+		t.Fatalf("expected graceful fallback with cached items, got %+v", respErr)
 	}
 }

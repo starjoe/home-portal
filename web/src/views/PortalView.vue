@@ -596,6 +596,8 @@ const currentBingItem = computed(() => {
   return bingItems.value.find((item) => item.idx === navState.wallpaper.bingIdx) || null
 })
 
+const currentBingImageUrl = computed(() => currentBingItem.value?.image_url || '')
+
 function stepBingWallpaper(delta: -1 | 1) {
   const maxIdx = Math.max(0, bingItems.value.length - 1 || 7)
   const next = Math.min(maxIdx, Math.max(0, navState.wallpaper.bingIdx + delta))
@@ -688,6 +690,7 @@ const showBookmarkSection = computed(
   <WallpaperLayer
     :wallpaper="navState.wallpaper"
     :local-blob-url="localBlobUrl"
+    :bing-image-url="currentBingImageUrl"
     :is-dark="activeTheme.isDark"
   />
 
@@ -1216,6 +1219,7 @@ const showBookmarkSection = computed(
       @update:show-clock="navState.showClock = $event"
       @update:translate-provider="navState.translateProvider = $event"
       @update:wallpaper="updateWallpaper"
+      @bing-updated="bingItems = $event"
       @upload-local="handleUploadLocalWallpaper"
       @clear-local="handleClearLocalWallpaper"
     />
