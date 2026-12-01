@@ -1,4 +1,10 @@
-import { L } from '@/i18n'
+import { L, isEn } from '@/i18n'
+import {
+  sanitizePortalPrefs,
+  type PortalColumnSetting,
+  type PortalPrefs,
+  type PortalViewMode,
+} from '@/utils/portalTheme'
 
 export interface NavBookmark {
   id: string
@@ -20,6 +26,43 @@ export interface SearchEngine {
 }
 
 export type WallpaperMode = 'none' | 'preset' | 'bing' | 'url' | 'local'
+export type TranslateProviderId = 'bing' | 'google' | 'deepl' | 'baidu' | 'none'
+
+export interface TranslateProvider {
+  id: TranslateProviderId
+  nameZh: string
+  nameEn: string
+}
+
+export const BUILTIN_TRANSLATE_PROVIDERS: TranslateProvider[] = [
+  { id: 'bing', nameZh: '必应翻译', nameEn: 'Bing Translator' },
+  { id: 'google', nameZh: 'Google 翻译', nameEn: 'Google Translate' },
+  { id: 'deepl', nameZh: 'DeepL 翻译', nameEn: 'DeepL Translate' },
+  { id: 'baidu', nameZh: '百度翻译', nameEn: 'Baidu Translate' },
+  { id: 'none', nameZh: '关闭快捷翻译', nameEn: 'Disabled' },
+]
+
+export function getTranslateProviderName(id: TranslateProviderId): string {
+  const found = BUILTIN_TRANSLATE_PROVIDERS.find((p) => p.id === id)
+  return found ? L(found.nameZh, found.nameEn) : L('必应翻译', 'Bing Translator')
+}
+
+export function buildTranslateUrl(id: TranslateProviderId, query: string): string | null {
+  const q = query.trim()
+  if (!q || id === 'none') return null
+  const encoded = encodeURIComponent(q)
+  switch (id) {
+    case 'google':
+      return `https://translate.google.com/?sl=auto&text=${encoded}&op=translate`
+    case 'deepl':
+      return `https://www.deepl.com/translator#auto/${isEn.value ? 'en' : 'zh'}/${encoded}`
+    case 'baidu':
+      return `https://fanyi.baidu.com/#auto/${isEn.value ? 'en' : 'zh'}/${encoded}`
+    case 'bing':
+    default:
+      return `https://cn.bing.com/translator?text=${encoded}`
+  }
+}
 
 export interface WallpaperConfig {
   mode: WallpaperMode
@@ -37,8 +80,21 @@ export interface PortalNavState {
   bookmarks: NavBookmark[]
   customEngines: SearchEngine[]
   activeEngineId: string
+  translateProvider: TranslateProviderId
   wallpaper: WallpaperConfig
   showClock: boolean
+}
+
+export interface DefaultPortalAppearance {
+  theme: string
+  viewMode: PortalViewMode
+  columns: PortalColumnSetting
+  enableLiveIframe: boolean
+  surfaceOpacity: number
+}
+
+export interface DefaultPortalConfig extends PortalNavState {
+  appearance: DefaultPortalAppearance
 }
 
 export interface BuiltinWallpaper {
@@ -49,6 +105,7 @@ export interface BuiltinWallpaper {
 }
 
 const NAV_STORAGE_KEY = 'homelab_portal_nav_v1'
+const NAV_CUSTOMIZED_KEY = 'homelab_portal_nav_customized_v1'
 const IDB_NAME = 'homelab_portal_assets'
 const IDB_STORE = 'wallpapers'
 const IDB_LOCAL_WALLPAPER_KEY = 'custom_local_wallpaper'
@@ -128,65 +185,70 @@ export const BUILTIN_WALLPAPERS: BuiltinWallpaper[] = [
   {
     id: 'aurora-peaks',
     name: '极光雪峰',
-    subtitle: '青蓝极光 · 层峦夜色',
+    subtitle: '冷冽极光 · 层峦夜色',
     dataUrl: encodeSvgDataUrl(`
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900">
         <defs>
           <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#020617"/>
-            <stop offset="50%" stop-color="#0f172a"/>
-            <stop offset="100%" stop-color="#082f49"/>
+            <stop offset="0%" stop-color="#05060a"/>
+            <stop offset="55%" stop-color="#0c1220"/>
+            <stop offset="100%" stop-color="#061f2f"/>
           </linearGradient>
-          <radialGradient id="glow1" cx="30%" cy="28%" r="55%">
-            <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.48"/>
-            <stop offset="55%" stop-color="#6366f1" stop-opacity="0.18"/>
-            <stop offset="100%" stop-color="#020617" stop-opacity="0"/>
+          <radialGradient id="glow1" cx="32%" cy="22%" r="58%">
+            <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.34"/>
+            <stop offset="52%" stop-color="#6366f1" stop-opacity="0.14"/>
+            <stop offset="100%" stop-color="#05060a" stop-opacity="0"/>
           </radialGradient>
-          <radialGradient id="glow2" cx="76%" cy="22%" r="45%">
-            <stop offset="0%" stop-color="#34d399" stop-opacity="0.38"/>
-            <stop offset="100%" stop-color="#020617" stop-opacity="0"/>
+          <radialGradient id="glow2" cx="76%" cy="26%" r="46%">
+            <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.24"/>
+            <stop offset="100%" stop-color="#05060a" stop-opacity="0"/>
           </radialGradient>
         </defs>
         <rect width="1600" height="900" fill="url(#sky)"/>
         <rect width="1600" height="900" fill="url(#glow1)"/>
         <rect width="1600" height="900" fill="url(#glow2)"/>
-        <path d="M0,620 L240,460 L470,560 L760,390 L1050,540 L1320,420 L1600,560 L1600,900 L0,900 Z" fill="#0f172a" fill-opacity="0.72"/>
-        <path d="M0,710 L320,560 L610,660 L930,490 L1240,650 L1600,530 L1600,900 L0,900 Z" fill="#091124" fill-opacity="0.88"/>
-        <path d="M0,790 L420,680 L840,760 L1220,660 L1600,770 L1600,900 L0,900 Z" fill="#020617"/>
+        <path d="M0,630 C260,510 470,580 760,440 C1040,320 1320,500 1600,450 L1600,900 L0,900 Z" fill="#0b1120" fill-opacity="0.72"/>
+        <path d="M0,720 C320,610 620,690 940,560 C1230,450 1420,620 1600,560 L1600,900 L0,900 Z" fill="#070b14" fill-opacity="0.9"/>
+        <path d="M0,805 C420,730 840,785 1240,705 C1430,670 1520,720 1600,740 L1600,900 L0,900 Z" fill="#04060b"/>
       </svg>
     `),
   },
   {
     id: 'nebula-horizon',
     name: '星云深空',
-    subtitle: '紫罗兰光晕 · 宁静深空',
+    subtitle: '紫蓝光晕 · 宁静深空',
     dataUrl: encodeSvgDataUrl(`
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900">
         <defs>
           <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#090418"/>
-            <stop offset="50%" stop-color="#1e1b4b"/>
-            <stop offset="100%" stop-color="#0f172a"/>
+            <stop offset="0%" stop-color="#080614"/>
+            <stop offset="52%" stop-color="#171436"/>
+            <stop offset="100%" stop-color="#090c17"/>
           </linearGradient>
-          <radialGradient id="neb1" cx="68%" cy="35%" r="52%">
-            <stop offset="0%" stop-color="#c084fc" stop-opacity="0.45"/>
-            <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.18"/>
-            <stop offset="100%" stop-color="#090418" stop-opacity="0"/>
+          <radialGradient id="neb1" cx="68%" cy="32%" r="54%">
+            <stop offset="0%" stop-color="#a78bfa" stop-opacity="0.36"/>
+            <stop offset="48%" stop-color="#38bdf8" stop-opacity="0.14"/>
+            <stop offset="100%" stop-color="#080614" stop-opacity="0"/>
           </radialGradient>
-          <radialGradient id="neb2" cx="25%" cy="72%" r="48%">
-            <stop offset="0%" stop-color="#f472b6" stop-opacity="0.28"/>
-            <stop offset="100%" stop-color="#090418" stop-opacity="0"/>
+          <radialGradient id="neb2" cx="24%" cy="72%" r="50%">
+            <stop offset="0%" stop-color="#f472b6" stop-opacity="0.22"/>
+            <stop offset="100%" stop-color="#080614" stop-opacity="0"/>
           </radialGradient>
         </defs>
         <rect width="1600" height="900" fill="url(#bg)"/>
         <rect width="1600" height="900" fill="url(#neb1)"/>
         <rect width="1600" height="900" fill="url(#neb2)"/>
-        <circle cx="240" cy="180" r="2" fill="#e2e8f0" opacity="0.7"/>
-        <circle cx="520" cy="110" r="1.5" fill="#bae6fd" opacity="0.8"/>
-        <circle cx="890" cy="210" r="2.2" fill="#f5d0fe" opacity="0.7"/>
-        <circle cx="1220" cy="140" r="1.8" fill="#ffffff" opacity="0.75"/>
-        <circle cx="1410" cy="310" r="1.5" fill="#7dd3fc" opacity="0.65"/>
-        <circle cx="380" cy="420" r="1.4" fill="#ffffff" opacity="0.5"/>
+        <g fill="none" stroke="#c4b5fd" stroke-opacity="0.08" stroke-width="1">
+          <circle cx="800" cy="450" r="220"/>
+          <circle cx="800" cy="450" r="360"/>
+          <circle cx="800" cy="450" r="520"/>
+        </g>
+        <circle cx="240" cy="180" r="1.8" fill="#e2e8f0" opacity="0.65"/>
+        <circle cx="520" cy="110" r="1.4" fill="#bae6fd" opacity="0.75"/>
+        <circle cx="890" cy="210" r="2" fill="#f5d0fe" opacity="0.65"/>
+        <circle cx="1220" cy="140" r="1.6" fill="#ffffff" opacity="0.7"/>
+        <circle cx="1410" cy="310" r="1.4" fill="#7dd3fc" opacity="0.6"/>
+        <circle cx="380" cy="420" r="1.3" fill="#ffffff" opacity="0.45"/>
       </svg>
     `),
   },
@@ -198,21 +260,21 @@ export const BUILTIN_WALLPAPERS: BuiltinWallpaper[] = [
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900">
         <defs>
           <linearGradient id="sunset" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#1c1917"/>
-            <stop offset="42%" stop-color="#451a03"/>
-            <stop offset="72%" stop-color="#9a3412"/>
-            <stop offset="100%" stop-color="#0c0a09"/>
+            <stop offset="0%" stop-color="#141110"/>
+            <stop offset="44%" stop-color="#3a190a"/>
+            <stop offset="76%" stop-color="#7c2d12"/>
+            <stop offset="100%" stop-color="#0b0908"/>
           </linearGradient>
-          <radialGradient id="sun" cx="50%" cy="56%" r="36%">
-            <stop offset="0%" stop-color="#fde68a" stop-opacity="0.7"/>
-            <stop offset="45%" stop-color="#f59e0b" stop-opacity="0.32"/>
-            <stop offset="100%" stop-color="#451a03" stop-opacity="0"/>
+          <radialGradient id="sun" cx="50%" cy="54%" r="38%">
+            <stop offset="0%" stop-color="#fde68a" stop-opacity="0.58"/>
+            <stop offset="45%" stop-color="#f59e0b" stop-opacity="0.26"/>
+            <stop offset="100%" stop-color="#3a190a" stop-opacity="0"/>
           </radialGradient>
         </defs>
         <rect width="1600" height="900" fill="url(#sunset)"/>
         <rect width="1600" height="900" fill="url(#sun)"/>
-        <path d="M0,590 Q400,545 800,595 T1600,580 L1600,900 L0,900 Z" fill="#1c1917" fill-opacity="0.72"/>
-        <path d="M0,670 Q420,635 880,680 T1600,665 L1600,900 L0,900 Z" fill="#0c0a09" fill-opacity="0.9"/>
+        <path d="M0,590 Q400,545 800,595 T1600,580 L1600,900 L0,900 Z" fill="#18120f" fill-opacity="0.75"/>
+        <path d="M0,675 Q420,640 880,685 T1600,670 L1600,900 L0,900 Z" fill="#0b0908" fill-opacity="0.92"/>
       </svg>
     `),
   },
@@ -224,51 +286,51 @@ export const BUILTIN_WALLPAPERS: BuiltinWallpaper[] = [
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900">
         <defs>
           <linearGradient id="fbg" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#022c22"/>
-            <stop offset="55%" stop-color="#064e3b"/>
-            <stop offset="100%" stop-color="#020617"/>
+            <stop offset="0%" stop-color="#041914"/>
+            <stop offset="55%" stop-color="#083328"/>
+            <stop offset="100%" stop-color="#050a09"/>
           </linearGradient>
           <radialGradient id="mist" cx="38%" cy="32%" r="55%">
-            <stop offset="0%" stop-color="#34d399" stop-opacity="0.34"/>
-            <stop offset="100%" stop-color="#022c22" stop-opacity="0"/>
+            <stop offset="0%" stop-color="#34d399" stop-opacity="0.28"/>
+            <stop offset="100%" stop-color="#041914" stop-opacity="0"/>
           </radialGradient>
         </defs>
         <rect width="1600" height="900" fill="url(#fbg)"/>
         <rect width="1600" height="900" fill="url(#mist)"/>
-        <path d="M0,640 C260,550 520,690 820,580 C1120,470 1360,640 1600,560 L1600,900 L0,900 Z" fill="#03221a" fill-opacity="0.8"/>
-        <path d="M0,740 C340,660 640,780 980,700 C1280,630 1440,730 1600,690 L1600,900 L0,900 Z" fill="#021510"/>
+        <path d="M0,640 C260,550 520,690 820,580 C1120,470 1360,640 1600,560 L1600,900 L0,900 Z" fill="#041d17" fill-opacity="0.82"/>
+        <path d="M0,740 C340,660 640,780 980,700 C1280,630 1440,730 1600,690 L1600,900 L0,900 Z" fill="#03110d"/>
       </svg>
     `),
   },
   {
     id: 'cyber-grid',
     name: '赛博矩阵',
-    subtitle: '霓虹射线 · 科技质感',
+    subtitle: '精密等高线 · 科技质感',
     dataUrl: encodeSvgDataUrl(`
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900">
         <defs>
           <linearGradient id="cbg" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#050214"/>
-            <stop offset="50%" stop-color="#170b3b"/>
-            <stop offset="100%" stop-color="#030712"/>
+            <stop offset="0%" stop-color="#060411"/>
+            <stop offset="55%" stop-color="#140b2e"/>
+            <stop offset="100%" stop-color="#050814"/>
           </linearGradient>
-          <radialGradient id="cglow" cx="50%" cy="38%" r="50%">
-            <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.35"/>
-            <stop offset="55%" stop-color="#e879f9" stop-opacity="0.18"/>
-            <stop offset="100%" stop-color="#050214" stop-opacity="0"/>
+          <radialGradient id="cglow" cx="50%" cy="36%" r="52%">
+            <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.28"/>
+            <stop offset="55%" stop-color="#d946ef" stop-opacity="0.16"/>
+            <stop offset="100%" stop-color="#060411" stop-opacity="0"/>
           </radialGradient>
         </defs>
         <rect width="1600" height="900" fill="url(#cbg)"/>
         <rect width="1600" height="900" fill="url(#cglow)"/>
-        <g stroke="#38bdf8" stroke-opacity="0.12" stroke-width="1">
-          <line x1="0" y1="600" x2="1600" y2="600"/>
-          <line x1="0" y1="670" x2="1600" y2="670"/>
-          <line x1="0" y1="760" x2="1600" y2="760"/>
-          <line x1="800" y1="540" x2="100" y2="900"/>
-          <line x1="800" y1="540" x2="450" y2="900"/>
-          <line x1="800" y1="540" x2="800" y2="900"/>
-          <line x1="800" y1="540" x2="1150" y2="900"/>
-          <line x1="800" y1="540" x2="1500" y2="900"/>
+        <g stroke="#38bdf8" stroke-opacity="0.11" stroke-width="1">
+          <line x1="0" y1="590" x2="1600" y2="590"/>
+          <line x1="0" y1="665" x2="1600" y2="665"/>
+          <line x1="0" y1="755" x2="1600" y2="755"/>
+          <line x1="800" y1="530" x2="80" y2="900"/>
+          <line x1="800" y1="530" x2="440" y2="900"/>
+          <line x1="800" y1="530" x2="800" y2="900"/>
+          <line x1="800" y1="530" x2="1160" y2="900"/>
+          <line x1="800" y1="530" x2="1520" y2="900"/>
         </g>
       </svg>
     `),
@@ -281,20 +343,20 @@ export const BUILTIN_WALLPAPERS: BuiltinWallpaper[] = [
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900">
         <defs>
           <linearGradient id="lbg" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#e0f2fe"/>
-            <stop offset="55%" stop-color="#f0f9ff"/>
-            <stop offset="100%" stop-color="#dbeafe"/>
+            <stop offset="0%" stop-color="#e8f3ff"/>
+            <stop offset="55%" stop-color="#f5f8fc"/>
+            <stop offset="100%" stop-color="#e0edff"/>
           </linearGradient>
-          <radialGradient id="lsun" cx="75%" cy="22%" r="40%">
-            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9"/>
+          <radialGradient id="lsun" cx="75%" cy="22%" r="42%">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95"/>
             <stop offset="100%" stop-color="#bae6fd" stop-opacity="0"/>
           </radialGradient>
         </defs>
         <rect width="1600" height="900" fill="url(#lbg)"/>
         <rect width="1600" height="900" fill="url(#lsun)"/>
-        <path d="M0,620 Q350,510 760,600 T1600,560 L1600,900 L0,900 Z" fill="#93c5fd" fill-opacity="0.38"/>
-        <path d="M0,710 Q480,620 960,710 T1600,670 L1600,900 L0,900 Z" fill="#60a5fa" fill-opacity="0.28"/>
-        <path d="M0,800 Q400,740 900,800 T1600,770 L1600,900 L0,900 Z" fill="#3b82f6" fill-opacity="0.18"/>
+        <path d="M0,620 Q350,510 760,600 T1600,560 L1600,900 L0,900 Z" fill="#93c5fd" fill-opacity="0.32"/>
+        <path d="M0,710 Q480,620 960,710 T1600,670 L1600,900 L0,900 Z" fill="#60a5fa" fill-opacity="0.22"/>
+        <path d="M0,800 Q400,740 900,800 T1600,770 L1600,900 L0,900 Z" fill="#3b82f6" fill-opacity="0.14"/>
       </svg>
     `),
   },
@@ -362,15 +424,15 @@ export function createDefaultBookmarks(): NavBookmark[] {
       name: 'GitHub',
       url: 'https://github.com',
       group: '开发效率',
-      description: '全球代码托管与开源社区',
+      description: L('全球代码托管与开源社区', 'Code hosting and open-source community'),
       createdAt: now,
     },
     {
       id: 'preset-mdn',
       name: 'MDN Web Docs',
-      url: 'https://developer.mozilla.org/zh-CN/',
+      url: isEn.value ? 'https://developer.mozilla.org/en-US/' : 'https://developer.mozilla.org/zh-CN/',
       group: '开发效率',
-      description: '权威前端与 Web 标准文档',
+      description: L('权威前端与 Web 标准文档', 'Authoritative web technology documentation'),
       createdAt: now,
     },
     {
@@ -378,23 +440,23 @@ export function createDefaultBookmarks(): NavBookmark[] {
       name: 'Excalidraw',
       url: 'https://excalidraw.com',
       group: '开发效率',
-      description: '手绘风在线架构图与白板工具',
+      description: L('手绘风在线架构图与白板工具', 'Hand-drawn style virtual whiteboard tool'),
       createdAt: now,
     },
     {
       id: 'preset-juejin',
-      name: '稀土掘金',
-      url: 'https://juejin.cn',
+      name: L('稀土掘金', 'Hacker News'),
+      url: isEn.value ? 'https://news.ycombinator.com' : 'https://juejin.cn',
       group: '开发效率',
-      description: '中文开发者技术社区',
+      description: L('中文开发者技术社区', 'Tech news and developer community'),
       createdAt: now,
     },
     {
       id: 'preset-bing-trans',
-      name: '必应翻译',
+      name: L('必应翻译', 'Bing Translator'),
       url: 'https://cn.bing.com/translator',
       group: '常用导航',
-      description: '在线多语种实时文本翻译',
+      description: L('在线多语种实时文本翻译', 'Online multi-language real-time translator'),
       createdAt: now,
     },
     {
@@ -402,39 +464,39 @@ export function createDefaultBookmarks(): NavBookmark[] {
       name: 'DeepSeek',
       url: 'https://chat.deepseek.com',
       group: '常用导航',
-      description: 'AI 问答与编程助手',
+      description: L('AI 问答与编程助手', 'AI assistant for Q&A and coding'),
       createdAt: now,
     },
     {
       id: 'preset-wikipedia',
-      name: '维基百科',
-      url: 'https://zh.wikipedia.org',
+      name: L('维基百科', 'Wikipedia'),
+      url: isEn.value ? 'https://en.wikipedia.org' : 'https://zh.wikipedia.org',
       group: '常用导航',
-      description: '自由的多语言百科全书',
+      description: L('自由的多语言百科全书', 'The free multilingual encyclopedia'),
       createdAt: now,
     },
     {
       id: 'preset-sspai',
-      name: '少数派',
-      url: 'https://sspai.com',
+      name: L('少数派', 'AlternativeTo'),
+      url: isEn.value ? 'https://alternativeto.net' : 'https://sspai.com',
       group: '常用导航',
-      description: '数字效率工具与生活方式媒体',
+      description: L('数字效率工具与生活方式媒体', 'Crowdsourced software recommendations & productivity'),
       createdAt: now,
     },
     {
       id: 'preset-bilibili',
-      name: '哔哩哔哩',
-      url: 'https://www.bilibili.com',
+      name: L('哔哩哔哩', 'YouTube'),
+      url: isEn.value ? 'https://www.youtube.com' : 'https://www.bilibili.com',
       group: '资讯影音',
-      description: '视频弹幕社区与知识分享平台',
+      description: L('视频弹幕社区与知识分享平台', 'Video sharing and creator community'),
       createdAt: now,
     },
     {
       id: 'preset-zhihu',
-      name: '知乎',
-      url: 'https://www.zhihu.com',
+      name: L('知乎', 'Reddit'),
+      url: isEn.value ? 'https://www.reddit.com' : 'https://www.zhihu.com',
       group: '资讯影音',
-      description: '中文高质量问答与专栏社区',
+      description: L('中文高质量问答与专栏社区', 'Community discussions and Q&A'),
       createdAt: now,
     },
   ]
@@ -459,6 +521,7 @@ export function createDefaultPortalNavState(): PortalNavState {
     bookmarks: createDefaultBookmarks(),
     customEngines: [],
     activeEngineId: 'bing',
+    translateProvider: 'bing',
     wallpaper: createDefaultWallpaper(),
     showClock: true,
   }
@@ -577,12 +640,18 @@ export function sanitizePortalNavState(raw: any): PortalNavState {
       ? Math.min(80, Math.max(0, Math.round(wpRaw.dim)))
       : 32
 
+  const validTranslateIds = new Set<TranslateProviderId>(['bing', 'google', 'deepl', 'baidu', 'none'])
+  const translateProvider: TranslateProviderId = validTranslateIds.has(raw.translateProvider)
+    ? raw.translateProvider
+    : 'bing'
+
   return {
     version: 1,
     initialized: true,
     bookmarks,
     customEngines,
     activeEngineId,
+    translateProvider,
     wallpaper: {
       mode,
       presetId,
@@ -596,6 +665,59 @@ export function sanitizePortalNavState(raw: any): PortalNavState {
   }
 }
 
+export function createDefaultPortalConfig(): DefaultPortalConfig {
+  const nav = createDefaultPortalNavState()
+  const appearance: PortalPrefs = sanitizePortalPrefs(null)
+  return {
+    ...nav,
+    appearance,
+  }
+}
+
+export function sanitizeDefaultPortalConfig(raw: any): DefaultPortalConfig {
+  const nav = sanitizePortalNavState(raw)
+  const wpMode = nav.wallpaper.mode === 'local' ? 'none' : nav.wallpaper.mode
+  const appearanceRaw = raw && typeof raw === 'object' ? raw.appearance : null
+  const appearance = sanitizePortalPrefs(appearanceRaw)
+  return {
+    ...nav,
+    wallpaper: {
+      ...nav.wallpaper,
+      mode: wpMode,
+      hasLocalBlob: false,
+    },
+    appearance,
+  }
+}
+
+export function hasLocalNavState(): boolean {
+  try {
+    return Boolean(localStorage.getItem(NAV_STORAGE_KEY))
+  } catch {
+    return false
+  }
+}
+
+export function isPortalNavCustomized(): boolean {
+  try {
+    return localStorage.getItem(NAV_CUSTOMIZED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function markPortalNavCustomized(val = true): void {
+  try {
+    if (val) {
+      localStorage.setItem(NAV_CUSTOMIZED_KEY, '1')
+    } else {
+      localStorage.removeItem(NAV_CUSTOMIZED_KEY)
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function loadPortalNavState(): PortalNavState {
   try {
     const raw = localStorage.getItem(NAV_STORAGE_KEY)
@@ -605,9 +727,7 @@ export function loadPortalNavState(): PortalNavState {
   } catch {
     // ignore storage errors
   }
-  const initial = createDefaultPortalNavState()
-  savePortalNavState(initial)
-  return initial
+  return createDefaultPortalNavState()
 }
 
 export function savePortalNavState(state: PortalNavState): void {
@@ -651,6 +771,7 @@ export function exportPortalNavJson(state: PortalNavState): string {
     bookmarks: state.bookmarks,
     customEngines: state.customEngines,
     activeEngineId: state.activeEngineId,
+    translateProvider: state.translateProvider,
     wallpaper: {
       ...state.wallpaper,
       mode: state.wallpaper.mode === 'local' ? 'none' : state.wallpaper.mode,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { CheckCircle2, RefreshCw, FileCode2 } from 'lucide-vue-next'
+import { CheckCircle2, RefreshCw, FileCode2, Copy, Check } from 'lucide-vue-next'
 import { api, type NginxConfigFile } from '@/api/client'
 import { L } from '@/i18n'
 
@@ -9,6 +9,7 @@ const files = ref<NginxConfigFile[]>([])
 const selected = ref<NginxConfigFile | null>(null)
 const output = ref('')
 const isError = ref(false)
+const copied = ref(false)
 
 async function loadConfigs() {
   const res = await api.nginxConfigs()
@@ -41,35 +42,52 @@ async function runReload() {
   }
 }
 
+async function copyConfig() {
+  if (!selected.value?.content) return
+  try {
+    await navigator.clipboard.writeText(selected.value.content)
+    copied.value = true
+    setTimeout(() => (copied.value = false), 1500)
+  } catch {
+    // ignore
+  }
+}
+
 onMounted(loadConfigs)
 </script>
 
 <template>
   <div class="space-y-6">
-    <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex flex-wrap items-center justify-between gap-4">
       <div>
-        <h1 class="text-xl font-bold text-white">{{ L('托管 Nginx 反向代理', 'Managed Nginx Reverse Proxy') }}</h1>
-        <p class="mt-1 text-xs text-slate-400">
+        <h1 class="text-xl font-bold tracking-tight text-zinc-100">{{ L('托管 Nginx 反向代理', 'Managed Nginx Reverse Proxy') }}</h1>
+        <p class="mt-1 text-[13px] text-zinc-400">
           {{ L('每个服务独立生成 conf.d / stream.d 文件，变更前自动执行预检并支持失败回滚', 'Generates isolated conf.d / stream.d files per service with pre-flight validation and rollback') }}
-          <span v-if="dryRun" class="ml-2 rounded bg-amber-500/20 px-2 py-0.5 text-amber-300">{{ L('当前处于 Dry-Run 模式', 'Dry-Run Mode') }}</span>
+          <span v-if="dryRun" class="ml-2 text-amber-300 font-medium">· {{ L('Dry-Run 模式', 'Dry-Run Mode') }}</span>
         </p>
       </div>
-      <div class="flex gap-2">
-        <button type="button" @click="runTest" class="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs text-slate-200 hover:bg-slate-800">
-          <CheckCircle2 class="h-4 w-4 text-emerald-400" aria-hidden="true" /> {{ L('执行 nginx -t', 'Run nginx -t') }}
+      <div class="flex flex-wrap gap-2.5">
+        <button type="button" @click="runTest" class="hl-btn hl-btn-secondary">
+          <CheckCircle2 class="h-4 w-4 text-emerald-400" aria-hidden="true" />
+          <span>{{ L('执行 nginx -t', 'Run nginx -t') }}</span>
         </button>
-        <button type="button" @click="runReload" class="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-400">
-          <RefreshCw class="h-4 w-4" aria-hidden="true" /> {{ L('平滑重载 (reload)', 'Reload Nginx') }}
+        <button type="button" @click="runReload" class="hl-btn hl-btn-primary">
+          <RefreshCw class="h-4 w-4" aria-hidden="true" />
+          <span>{{ L('平滑重载 (reload)', 'Reload Nginx') }}</span>
         </button>
       </div>
     </div>
 
-    <pre v-if="output" :role="isError ? 'alert' : 'status'" :class="['rounded-xl border p-3.5 text-xs font-mono', isError ? 'border-rose-500/40 bg-rose-500/10 text-rose-200' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200']">{{ output }}</pre>
+    <pre v-if="output" :role="isError ? 'alert' : 'status'" :class="['rounded-xl border p-4 text-xs font-mono leading-relaxed', isError ? 'border-rose-500/35 bg-rose-500/10 text-rose-200' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200']">{{ output }}</pre>
 
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-      <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-3 space-y-1">
-        <div class="px-2 py-1.5 text-xs font-semibold text-slate-400">{{ L('托管配置文件', 'Managed Config Files') }} ({{ files.length }})</div>
-        <div v-if="files.length === 0" class="px-2 py-6 text-center text-xs text-slate-500">{{ L('暂无生成的 Nginx 配置文件', 'No generated Nginx configs yet') }}</div>
+      <div class="hl-card p-3 space-y-1">
+        <div class="px-2.5 py-2 text-xs font-semibold text-zinc-400">
+          {{ L('托管配置文件', 'Managed Config Files') }} ({{ files.length }})
+        </div>
+        <div v-if="files.length === 0" class="px-2 py-8 text-center text-[13px] text-zinc-500">
+          {{ L('暂无生成的 Nginx 配置文件', 'No generated Nginx configs yet') }}
+        </div>
         <button
           v-for="f in files"
           :key="f.path"
@@ -77,21 +95,33 @@ onMounted(loadConfigs)
           @click="selected = f"
           :aria-current="selected?.path === f.path ? 'true' : undefined"
           :class="[
-            'w-full flex items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition',
-            selected?.path === f.path ? 'bg-sky-500/15 text-sky-300' : 'text-slate-300 hover:bg-slate-800/70'
+            'w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-[13px] transition-[background-color,color] duration-150 cursor-pointer',
+            selected?.path === f.path ? 'bg-sky-400/15 text-sky-300' : 'text-zinc-300 hover:bg-white/[0.04]'
           ]"
         >
-          <span class="flex items-center gap-2 font-mono"><FileCode2 class="h-3.5 w-3.5" aria-hidden="true" /> {{ f.name }}</span>
-          <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase">{{ f.layer }}</span>
+          <span class="flex items-center gap-2 font-mono text-xs min-w-0">
+            <FileCode2 class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span class="truncate">{{ f.name }}</span>
+          </span>
+          <span class="font-mono text-[11px] uppercase opacity-70 shrink-0">{{ f.layer }}</span>
         </button>
       </div>
 
-      <div class="lg:col-span-2 rounded-2xl border border-slate-800 bg-slate-950 p-4">
-        <div v-if="selected">
-          <div class="mb-2 text-xs font-mono text-slate-400">{{ selected.path }}</div>
-          <pre class="max-h-[540px] overflow-auto text-xs font-mono text-sky-200 leading-relaxed">{{ selected.content }}</pre>
+      <div class="lg:col-span-2 hl-card overflow-hidden flex flex-col">
+        <template v-if="selected">
+          <div class="flex items-center justify-between gap-3 border-b border-white/[0.07] bg-white/[0.02] px-4 py-2.5">
+            <span class="truncate font-mono text-xs text-zinc-400">{{ selected.path }}</span>
+            <button type="button" @click="copyConfig" class="hl-btn hl-btn-secondary py-1 px-2.5 text-xs shrink-0">
+              <Check v-if="copied" class="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+              <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{{ copied ? L('已复制', 'Copied') : L('复制', 'Copy') }}</span>
+            </button>
+          </div>
+          <pre class="mwg-scroller max-h-[560px] overflow-auto bg-[#07070a] p-4 text-xs font-mono text-sky-200/95 leading-relaxed">{{ selected.content }}</pre>
+        </template>
+        <div v-else class="py-20 text-center text-[13px] text-zinc-500">
+          {{ L('请选择托管配置文件查看内容', 'Select a managed config file to inspect') }}
         </div>
-        <div v-else class="py-16 text-center text-xs text-slate-500">{{ L('请选择左侧配置文件查看内容', 'Select a config file on the left to inspect') }}</div>
       </div>
     </div>
   </div>

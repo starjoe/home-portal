@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import {
   Globe, Film, HardDrive, Home, Terminal, Shield, Gamepad2,
-  Database, Camera, Cloud, Server, Download, Copy, Check, ExternalLink, Wifi, Lock
+  Database, Camera, Cloud, Server, Download, Copy, Check, ExternalLink, Lock
 } from 'lucide-vue-next'
 import { api, type PortalService, type ServicePreviewMeta } from '@/api/client'
 import type { CardDensity, PortalTheme, PortalViewMode } from '@/utils/portalTheme'
@@ -87,10 +87,10 @@ const targetAddress = computed(() => {
 })
 
 const activeChannelLabel = computed(() => {
-  if (!props.service.lan_url && props.service.wan_url) return L('外网直达', 'External Link')
-  if (preferLAN.value && props.service.lan_url) return L('内网直连', 'LAN Direct')
-  if (!preferLAN.value && props.service.wan_url) return L('外网通道', 'WAN Tunnel')
-  return props.service.lan_url ? L('仅内网', 'LAN Only') : L('外网通道', 'WAN Tunnel')
+  if (!props.service.lan_url && props.service.wan_url) return L('外网直达', 'External')
+  if (preferLAN.value && props.service.lan_url) return L('内网直连', 'LAN')
+  if (!preferLAN.value && props.service.wan_url) return L('外网通道', 'WAN')
+  return props.service.lan_url ? L('仅内网', 'LAN Only') : L('外网通道', 'WAN')
 })
 
 const isL4 = computed(() => props.service.protocol === 'l4')
@@ -101,6 +101,17 @@ const extraPortsSummary = computed(() =>
     .map((ep) => `${ep.wan_port}/${ep.proto}${ep.label ? ` (${ep.label})` : ''}`)
     .join(', ')
 )
+
+const footerMetaText = computed(() => {
+  const parts = [activeChannelLabel.value]
+  if (isL4.value) {
+    parts.push(`L4 ${props.service.l4_proto.toUpperCase()}`)
+  }
+  if (props.service.extra_ports && props.service.extra_ports.length > 0) {
+    parts.push(`+${props.service.extra_ports.length} ${L('端口', 'ports')}`)
+  }
+  return parts.join(' · ')
+})
 
 // 若当前门户是 HTTPS，浏览器会禁止在 iframe 中嵌入 HTTP 内网页（Mixed Content）
 const canRenderLiveIframe = computed(() => {
@@ -116,32 +127,32 @@ const densityClasses = computed(() => {
   switch (props.density) {
     case 'lg':
       return {
-        pad: props.viewMode === 'compact' ? 'p-4' : 'p-5',
-        iconWrap: 'h-13 w-13 rounded-2xl',
-        iconImg: 'h-8 w-8',
-        iconSvg: 'h-6 w-6',
-        title: 'text-base',
-        desc: 'text-xs',
+        pad: props.viewMode === 'compact' ? 'p-3.5' : 'p-5',
+        iconWrap: 'h-12 w-12 rounded-[14px]',
+        iconImg: 'h-7 w-7',
+        iconSvg: 'h-5 w-5',
+        title: 'text-[15px]',
+        desc: 'text-[13px]',
         previewHeight: 'h-48',
       }
     case 'sm':
       return {
-        pad: props.viewMode === 'compact' ? 'p-2.5' : 'p-3',
+        pad: props.viewMode === 'compact' ? 'p-2.5' : 'p-3.5',
         iconWrap: 'h-9 w-9 rounded-xl',
         iconImg: 'h-5 w-5',
         iconSvg: 'h-4 w-4',
-        title: 'text-xs',
-        desc: 'text-[11px]',
+        title: 'text-[13px]',
+        desc: 'text-xs',
         previewHeight: 'h-28',
       }
     default:
       return {
         pad: props.viewMode === 'compact' ? 'p-3' : 'p-4',
-        iconWrap: 'h-11 w-11 rounded-xl',
+        iconWrap: 'h-11 w-11 rounded-[13px]',
         iconImg: 'h-6 w-6',
         iconSvg: 'h-5 w-5',
         title: 'text-sm',
-        desc: 'text-xs',
+        desc: 'text-[13px]',
         previewHeight: 'h-36',
       }
   }
@@ -199,7 +210,7 @@ async function copyAddress() {
   <article
     v-if="viewMode === 'compact'"
     :class="[
-      'service-card-shell group relative flex items-center gap-3 rounded-2xl border transition-all duration-200',
+      'service-card-shell group relative flex items-center gap-3 rounded-2xl border transition-[transform,border-color,background-color,box-shadow] duration-200',
       theme.cardBg,
       densityClasses.pad,
       hasNavigableLink ? `hover:-translate-y-0.5 ${theme.cardHover}` : ''
@@ -217,15 +228,16 @@ async function copyAddress() {
       <component :is="IconComp" v-else :class="densityClasses.iconSvg" aria-hidden="true" />
       <span
         :class="[
-          'absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-slate-950/80',
-          service.health_status === 'online' ? 'bg-emerald-400' : service.health_status === 'offline' ? 'bg-rose-400' : 'bg-slate-500'
+          'absolute bottom-0.5 right-0.5 h-2 w-2 rounded-full ring-2',
+          theme.isDark ? 'ring-zinc-950/90' : 'ring-white',
+          service.health_status === 'online' ? 'bg-emerald-400' : service.health_status === 'offline' ? 'bg-rose-400' : 'bg-zinc-500'
         ]"
         :aria-label="service.health_status === 'online' ? L('在线', 'Online') : service.health_status === 'offline' ? L('离线', 'Offline') : L('状态未知', 'Unknown status')"
       />
     </div>
     <div class="min-w-0 flex-1">
-      <div class="flex items-center gap-1">
-        <h3 :class="['truncate font-semibold', theme.textPrimary, densityClasses.title]">
+      <div class="flex items-center gap-1.5">
+        <h3 :class="['truncate font-semibold tracking-tight', theme.textPrimary, densityClasses.title]">
           <a
             v-if="hasNavigableLink"
             :href="targetAddress"
@@ -239,18 +251,18 @@ async function copyAddress() {
         </h3>
         <Lock v-if="service.visibility === 'admin'" class="h-3 w-3 shrink-0 text-amber-400" aria-hidden="true" />
       </div>
-      <div :class="['truncate', theme.textSecondary, 'text-[11px]']">
+      <div :class="['truncate text-xs tabular-nums', theme.textSecondary]">
         {{ service.health_status === 'online' ? `${service.health_latency_ms}ms · ` : '' }}{{ activeChannelLabel }}
       </div>
     </div>
-    <ExternalLink v-if="hasNavigableLink" :class="['h-3.5 w-3.5 shrink-0 opacity-0 group-hover:opacity-100 transition', theme.textSecondary]" aria-hidden="true" />
+    <ExternalLink v-if="hasNavigableLink" :class="['h-3.5 w-3.5 shrink-0 opacity-0 group-hover:opacity-75 transition-opacity duration-150', theme.textSecondary]" aria-hidden="true" />
   </article>
 
   <!-- 页面预览模式 / 标准卡片模式 -->
   <article
     v-else
     :class="[
-      'service-card-shell group relative flex flex-col justify-between overflow-hidden rounded-2xl border transition-all duration-200',
+      'service-card-shell group relative flex flex-col justify-between overflow-hidden rounded-2xl border transition-[transform,border-color,background-color,box-shadow] duration-200',
       theme.cardBg,
       viewMode === 'preview' ? '' : densityClasses.pad,
       hasNavigableLink ? `hover:-translate-y-0.5 ${theme.cardHover}` : ''
@@ -258,13 +270,13 @@ async function copyAddress() {
   >
     <!-- 迷你浏览器预览窗（仅 preview 模式展示） -->
     <div v-if="viewMode === 'preview'" :class="['border-b', theme.divider]">
-      <div class="flex items-center justify-between px-3 py-1.5 bg-black/20">
+      <div class="flex items-center justify-between px-3.5 py-2 bg-black/20">
         <div class="flex items-center gap-1.5" aria-hidden="true">
-          <span class="h-2 w-2 rounded-full bg-rose-400/80" />
-          <span class="h-2 w-2 rounded-full bg-amber-400/80" />
-          <span class="h-2 w-2 rounded-full bg-emerald-400/80" />
+          <span class="h-2 w-2 rounded-full bg-rose-400/75" />
+          <span class="h-2 w-2 rounded-full bg-amber-400/75" />
+          <span class="h-2 w-2 rounded-full bg-emerald-400/75" />
         </div>
-        <span :class="['max-w-[70%] truncate font-mono text-[10px]', theme.textMuted]">
+        <span :class="['max-w-[75%] truncate font-mono text-[11px]', theme.textMuted]">
           {{ targetAddress || L('未配置地址', 'No URL configured') }}
         </span>
       </div>
@@ -282,17 +294,17 @@ async function copyAddress() {
           />
           <div
             v-if="!iframeLoaded"
-            class="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/60 backdrop-blur-sm"
+            class="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-zinc-950/65 backdrop-blur-sm"
           >
             <img v-if="showFaviconImg" :src="iconSrc" alt="" class="h-9 w-9 rounded-lg object-contain" @error="onFaviconError" />
-            <span class="text-[11px] text-slate-300">{{ L('正在加载实时网页预览...', 'Loading live web preview...') }}</span>
+            <span class="text-xs text-zinc-300">{{ L('正在加载实时网页预览...', 'Loading live web preview...') }}</span>
           </div>
         </template>
 
         <template v-else>
           <div
-            class="relative flex h-full w-full flex-col justify-between p-3.5"
-            :style="previewMeta?.theme_color ? { background: `linear-gradient(135deg, ${previewMeta.theme_color}2e, transparent 70%)` } : undefined"
+            class="relative flex h-full w-full flex-col justify-between p-4"
+            :style="previewMeta?.theme_color ? { background: `linear-gradient(135deg, ${previewMeta.theme_color}2e, transparent 72%)` } : undefined"
           >
             <img
               v-if="previewMeta?.og_image"
@@ -315,16 +327,16 @@ async function copyAddress() {
                   <component :is="IconComp" v-else class="h-5 w-5" aria-hidden="true" />
                 </div>
                 <div class="min-w-0">
-                  <div :class="['truncate text-xs font-semibold', theme.textPrimary]">
+                  <div :class="['truncate text-[13px] font-semibold', theme.textPrimary]">
                     {{ previewMeta?.title || service.name }}
                   </div>
-                  <div :class="['text-[10px]', theme.textMuted]">
-                    {{ isL4 ? L(`四层端口转发 (${service.l4_proto.toUpperCase()})`, `L4 Port Forward (${service.l4_proto.toUpperCase()})`) : (previewMeta?.status_code ? L(`HTTP ${previewMeta.status_code} · 网页快照`, `HTTP ${previewMeta.status_code} · Web Snapshot`) : L('网页元数据快照', 'Web Metadata Snapshot')) }}
+                  <div :class="['text-xs', theme.textMuted]">
+                    {{ isL4 ? L(`四层端口转发 (${service.l4_proto.toUpperCase()})`, `L4 Port Forward (${service.l4_proto.toUpperCase()})`) : (previewMeta?.status_code ? `HTTP ${previewMeta.status_code}` : L('网页元数据快照', 'Web Snapshot')) }}
                   </div>
                 </div>
               </div>
             </div>
-            <p :class="['relative line-clamp-2 text-[11px] leading-relaxed', theme.textSecondary]">
+            <p :class="['relative line-clamp-2 text-xs leading-relaxed', theme.textSecondary]">
               {{ previewMeta?.description || service.description || L('点击卡片即可在新标签页快速打开该服务', 'Click card to open this service in a new tab') }}
             </p>
           </div>
@@ -334,7 +346,7 @@ async function copyAddress() {
 
     <!-- 卡片主体信息区 -->
     <div :class="[viewMode === 'preview' ? densityClasses.pad : '', 'flex flex-1 flex-col justify-between']">
-      <div class="flex items-start justify-between gap-2.5">
+      <div class="flex items-start justify-between gap-3">
         <div class="flex items-center gap-3 min-w-0">
           <div
             v-if="viewMode !== 'preview'"
@@ -352,7 +364,7 @@ async function copyAddress() {
           </div>
           <div class="min-w-0">
             <div class="flex items-center gap-1.5">
-              <h3 :class="['truncate font-semibold', theme.textPrimary, densityClasses.title]">
+              <h3 :class="['truncate font-semibold tracking-tight', theme.textPrimary, densityClasses.title]">
                 <a
                   v-if="hasNavigableLink"
                   :href="targetAddress"
@@ -372,57 +384,54 @@ async function copyAddress() {
           </div>
         </div>
 
-        <!-- 健康状态与延迟 -->
-        <div :class="['flex items-center gap-1.5 shrink-0 rounded-full border px-2 py-0.5 text-[11px]', theme.subtleBtn]">
+        <!-- 克制的语义健康状态与延迟 -->
+        <div
+          class="flex items-center gap-1.5 shrink-0 pt-0.5 text-xs tabular-nums"
+          :class="service.health_status === 'online' ? theme.textSecondary : service.health_status === 'offline' ? 'text-rose-400' : theme.textMuted"
+          :aria-label="service.health_status === 'online' ? L('在线', 'Online') : service.health_status === 'offline' ? L('离线', 'Offline') : L('状态未知', 'Unknown')"
+        >
           <span
             :class="[
               'h-2 w-2 rounded-full',
               service.health_status === 'online'
-                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]'
+                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]'
                 : service.health_status === 'offline'
                 ? 'bg-rose-400'
-                : 'bg-slate-500'
+                : 'bg-zinc-500'
             ]"
             aria-hidden="true"
           />
           <span>
-            {{ service.health_status === 'online' ? `${service.health_latency_ms}ms` : service.health_status === 'offline' ? L('离线', 'Offline') : L('未知', 'Unknown') }}
+            {{ service.health_status === 'online' ? `${service.health_latency_ms}ms` : service.health_status === 'offline' ? L('离线', 'Offline') : L('待测', 'Unknown') }}
           </span>
         </div>
       </div>
 
-      <div :class="['mt-3.5 flex items-center justify-between gap-2 border-t pt-2.5 text-xs', theme.divider]">
-        <div class="flex items-center gap-1.5 min-w-0">
-          <span :class="['service-card-channel-badge inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium', theme.subtleBtn]">
-            <Wifi class="h-3 w-3 text-sky-400" aria-hidden="true" />
-            {{ activeChannelLabel }}
-          </span>
-          <span v-if="isL4" class="rounded-md bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium text-indigo-300 uppercase">
-            L4 {{ service.l4_proto }}
-          </span>
-          <span
-            v-if="service.extra_ports && service.extra_ports.length > 0"
-            class="relative z-10 rounded-md bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-300"
-            :title="extraPortsSummary"
-          >
-            +{{ service.extra_ports.length }} {{ L('端口', 'ports') }}
-          </span>
-        </div>
+      <!-- 极简底栏：纯文本路由信息 + 悬停微操作 -->
+      <div :class="['mt-4 flex items-center justify-between gap-2 border-t pt-2.5 text-xs', theme.divider]">
+        <span :class="['service-card-channel-badge truncate tabular-nums', theme.textMuted]" :title="extraPortsSummary || undefined">
+          {{ footerMetaText }}
+        </span>
 
-        <div class="relative z-10 flex items-center gap-1.5">
+        <div class="relative z-10 flex items-center gap-1.5 ml-auto">
           <button
             v-if="targetAddress"
             type="button"
             @click.stop.prevent="copyAddress"
-            :class="['inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition', theme.subtleBtn]"
+            :class="[
+              'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition-[background-color,color,opacity] duration-150 cursor-pointer',
+              copied || isL4
+                ? `opacity-100 ${theme.subtleBtn} border`
+                : `opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-white/[0.08] ${theme.textSecondary}`
+            ]"
             :aria-label="L(`复制 ${service.name} 访问地址`, `Copy URL for ${service.name}`)"
             :title="targetAddress"
           >
-            <Check v-if="copied" class="h-3 w-3 text-emerald-400" aria-hidden="true" />
-            <Copy v-else class="h-3 w-3" aria-hidden="true" />
+            <Check v-if="copied" class="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+            <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
             <span>{{ copied ? L('已复制', 'Copied') : (isL4 ? targetAddress : L('复制', 'Copy')) }}</span>
           </button>
-          <ExternalLink v-if="hasNavigableLink" :class="['h-3.5 w-3.5 transition', theme.textMuted]" aria-hidden="true" />
+          <ExternalLink v-if="hasNavigableLink" :class="['h-3.5 w-3.5 opacity-55 group-hover:opacity-100 transition-opacity duration-150', theme.textMuted]" aria-hidden="true" />
         </div>
       </div>
     </div>

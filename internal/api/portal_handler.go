@@ -33,6 +33,11 @@ type PortalHandler struct {
 	siteCacheMu      sync.RWMutex
 	siteFaviconCache map[string]cachedSiteFavicon
 	siteMetaCache    map[string]cachedSiteMeta
+	ipCacheMu        sync.RWMutex
+	ipGeoCache       map[string]cachedIPGeo
+	ipLastForceAt    map[string]time.Time
+	ipLookupClient   *http.Client
+	ipLookupBaseURLs []ipLookupProvider
 }
 
 func NewPortalHandler(st *store.Store, cfg *config.Config) *PortalHandler {
@@ -62,6 +67,10 @@ func NewPortalHandler(st *store.Store, cfg *config.Config) *PortalHandler {
 		bingImages:       make(map[int]cachedBingImage),
 		siteFaviconCache: make(map[string]cachedSiteFavicon),
 		siteMetaCache:    make(map[string]cachedSiteMeta),
+		ipGeoCache:       make(map[string]cachedIPGeo),
+		ipLastForceAt:    make(map[string]time.Time),
+		ipLookupClient:   newIPLookupHTTPClient(),
+		ipLookupBaseURLs: defaultIPLookupProviders(),
 	}
 }
 

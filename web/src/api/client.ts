@@ -93,6 +93,30 @@ export interface PersonalPrefsResponse {
   updated_at: string | null
 }
 
+export interface DefaultPortalNavResponse {
+  has_data: boolean
+  data: any
+  updated_at: string | null
+}
+
+export interface PortalIPInfo {
+  client_ip: string
+  ip_version: string
+  is_lan: boolean
+  network_scope: 'loopback' | 'lan' | 'cgnat' | 'wan' | 'unknown'
+  public_ip: string
+  country: string
+  region: string
+  city: string
+  isp: string
+  org: string
+  asn: string
+  timezone: string
+  lookup_ok: boolean
+  source: string
+  updated_at: string
+}
+
 export interface ServiceModel {
   id: number
   name: string
@@ -470,6 +494,14 @@ export const api = {
 
   // 前台引导页
   lanProbe: () => request<{ ok: boolean; is_lan: boolean; client_ip: string }>('/api/public/lan-probe'),
+  portalIPInfo: (params?: { lang?: string; refresh?: boolean }) => {
+    const q = new URLSearchParams()
+    if (params?.lang) q.set('lang', params.lang)
+    if (params?.refresh) q.set('refresh', '1')
+    const suffix = q.toString() ? `?${q.toString()}` : ''
+    return request<PortalIPInfo>(`/api/portal/ip-info${suffix}`)
+  },
+  getDefaultPortalNav: () => request<DefaultPortalNavResponse>('/api/portal/default-nav'),
   portalServices: () => request<{ site_title: string; ddns_domain: string; services: PortalService[] }>('/api/portal/services'),
   portalServicePreview: (id: number) => request<ServicePreviewMeta>(`/api/portal/services/${id}/preview`),
   portalBingWallpapers: () => request<{ items: BingWallpaperItem[]; offline?: boolean; error?: string }>('/api/portal/wallpaper/bing'),
@@ -482,6 +514,11 @@ export const api = {
   dashboard: () => request<{ stats: any; recent_audits: AuditLog[] }>('/api/admin/dashboard'),
   getSettings: () => request<{ settings: SystemSettings }>('/api/admin/settings'),
   saveSettings: (s: SystemSettings) => request<{ settings: SystemSettings }>('/api/admin/settings', { method: 'PUT', body: JSON.stringify(s) }),
+  getAdminDefaultPortalNav: () => request<DefaultPortalNavResponse>('/api/admin/default-portal'),
+  saveAdminDefaultPortalNav: (data: unknown) =>
+    request<{ ok: boolean; updated_at: string }>('/api/admin/default-portal', { method: 'PUT', body: JSON.stringify(data) }),
+  resetAdminDefaultPortalNav: () =>
+    request<{ ok: boolean }>('/api/admin/default-portal', { method: 'DELETE' }),
 
   listServices: () => request<{ services: ServiceModel[] }>('/api/admin/services'),
   createService: (s: Partial<ServiceModel>) => request<{ service: ServiceModel }>('/api/admin/services', { method: 'POST', body: JSON.stringify(s) }),

@@ -96,17 +96,18 @@ type Session struct {
 
 // SystemSettings 全局系统配置
 type SystemSettings struct {
-	SiteTitle             string `json:"site_title"`
-	DDNSDomain            string `json:"ddns_domain"`
-	DefaultWANHTTPSPort   int    `json:"default_wan_https_port"`
-	HostLANIP             string `json:"host_lan_ip"`
-	LANProbeEnabled       bool   `json:"lan_probe_enabled"`
-	AdminLANOnly          bool   `json:"admin_lan_only"`
-	AdminAllowCIDRs       string `json:"admin_allow_cidrs"`
-	AdminDenyStatus       int    `json:"admin_deny_status"`
-	ACMEEmail             string `json:"acme_email"`
-	ACMECA                string `json:"acme_ca"`
-	DefaultDNSCredentialID int64 `json:"default_dns_credential_id"`
+	SiteTitle              string `json:"site_title"`
+	DDNSDomain             string `json:"ddns_domain"`
+	DefaultWANHTTPSPort    int    `json:"default_wan_https_port"`
+	HostLANIP              string `json:"host_lan_ip"`
+	LANProbeEnabled        bool   `json:"lan_probe_enabled"`
+	AdminLANOnly           bool   `json:"admin_lan_only"`
+	AdminAllowCIDRs        string `json:"admin_allow_cidrs"`
+	AdminDenyStatus        int    `json:"admin_deny_status"`
+	ACMEEmail              string `json:"acme_email"`
+	ACMECA                 string `json:"acme_ca"`
+	DefaultDNSCredentialID int64  `json:"default_dns_credential_id"`
+	DefaultPortalNavJSON   string `json:"default_portal_nav_json,omitempty"`
 }
 
 // DNSCredential DNS-01 凭证（config_enc 密文仅在后端解密使用）

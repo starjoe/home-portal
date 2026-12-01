@@ -99,22 +99,29 @@ onBeforeUnmount(() => {
     @cancel="handleCancel"
     @close="handleClose"
   >
-    <div class="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 text-slate-100 shadow-2xl">
-      <div class="flex items-center justify-between gap-3 border-b border-slate-800 px-6 py-4">
-        <div class="flex items-center gap-2.5 min-w-0">
+    <div
+      class="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-2xl border shadow-[0_24px_70px_-15px_rgba(0,0,0,0.65)]"
+      style="background-color: var(--hl-dialog-bg); border-color: var(--hl-dialog-border); color: var(--hl-text);"
+    >
+      <div
+        class="flex items-center justify-between gap-3 border-b px-6 py-4"
+        style="border-color: var(--hl-border); background-color: var(--hl-dialog-header-bg);"
+      >
+        <div class="flex items-center gap-3 min-w-0">
           <slot name="icon" />
           <div class="min-w-0">
-            <h1 :id="titleId" class="truncate text-base font-semibold text-white">{{ title }}</h1>
-            <p v-if="subtitle" class="mt-0.5 text-xs text-slate-400">{{ subtitle }}</p>
+            <h1 :id="titleId" class="truncate text-base font-semibold tracking-tight" style="color: var(--hl-text);">{{ title }}</h1>
+            <p v-if="subtitle" class="mt-0.5 text-[13px] leading-snug" style="color: var(--hl-text-secondary);">{{ subtitle }}</p>
           </div>
         </div>
         <button
           type="button"
           :aria-label="L('关闭弹窗', 'Close dialog')"
           @click="requestClose"
-          class="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white transition"
+          class="shrink-0 rounded-xl p-2 transition-[background-color,color] duration-150 hover:bg-white/10"
+          style="color: var(--hl-text-secondary);"
         >
-          <X class="h-5 w-5" aria-hidden="true" />
+          <X class="h-4.5 w-4.5" aria-hidden="true" />
         </button>
       </div>
 

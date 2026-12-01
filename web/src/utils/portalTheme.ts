@@ -10,8 +10,14 @@ export interface PortalTheme {
   subtitle: string
   isDark: boolean
   swatch: [string, string, string]
+  accentHex: string
+  accentHoverHex: string
+  surfaceRgb: string
+  surfaceHoverRgb: string
+  panelRgb: string
   pageBg: string
   headerBg: string
+  headerScrolledBg: string
   panelBg: string
   textPrimary: string
   textSecondary: string
@@ -23,6 +29,11 @@ export interface PortalTheme {
   pillIdle: string
   inputCls: string
   subtleBtn: string
+  accentBtn: string
+  accentText: string
+  accentSoft: string
+  segmentedBg: string
+  segmentedActive: string
   divider: string
   previewFrameBg: string
 }
@@ -31,134 +42,200 @@ export const PORTAL_THEMES: PortalTheme[] = [
   {
     id: 'aurora',
     name: '深海极光',
-    subtitle: '深邃夜空 + 极光微光',
+    subtitle: '黑曜底色 · 冷冽极光',
     isDark: true,
-    swatch: ['#020617', '#0f172a', '#0ea5e9'],
-    pageBg: 'bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-slate-950 text-slate-100',
-    headerBg: 'border-slate-800/70 bg-slate-950/75',
-    panelBg: 'border-slate-800 bg-slate-900/95 shadow-2xl',
-    textPrimary: 'text-slate-100',
-    textSecondary: 'text-slate-400',
-    textMuted: 'text-slate-500',
-    cardBg: 'border-slate-800/90 bg-slate-900/75 backdrop-blur',
-    cardHover: 'hover:border-sky-500/50 hover:bg-slate-900 hover:shadow-lg hover:shadow-sky-500/10',
-    iconBox: 'bg-gradient-to-br from-sky-500/20 to-indigo-500/20 border-sky-500/20 text-sky-300',
-    pillActive: 'border-sky-500/40 bg-sky-500/15 text-sky-300',
-    pillIdle: 'border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-200',
-    inputCls: 'border-slate-800 bg-slate-900/80 text-slate-100 placeholder:text-slate-500 focus:border-sky-500',
-    subtleBtn: 'border-slate-700/80 bg-slate-800/70 text-slate-300 hover:border-slate-600 hover:text-white',
-    divider: 'border-slate-800/80',
-    previewFrameBg: 'bg-slate-950/90 border-slate-800',
+    swatch: ['#09090b', '#141418', '#38bdf8'],
+    accentHex: '#38bdf8',
+    accentHoverHex: '#7dd3fc',
+    surfaceRgb: '18 18 22',
+    surfaceHoverRgb: '26 26 34',
+    panelRgb: '17 17 21',
+    pageBg: 'bg-[radial-gradient(ellipse_90%_55%_at_50%_-10%,rgba(56,189,248,0.12),transparent_70%)] bg-[#09090b] text-zinc-100',
+    headerBg: 'border-white/[0.06] bg-[#09090b]/60',
+    headerScrolledBg: 'border-white/[0.1] bg-[#09090b]/88 shadow-[0_8px_30px_rgba(0,0,0,0.45)]',
+    panelBg: 'portal-panel border-white/[0.12] shadow-[0_24px_60px_-12px_rgba(0,0,0,0.75)] backdrop-blur-2xl',
+    textPrimary: 'text-zinc-100',
+    textSecondary: 'text-zinc-300',
+    textMuted: 'text-zinc-400',
+    cardBg: 'portal-surface border-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_2px_10px_rgba(0,0,0,0.28)] backdrop-blur-xl',
+    cardHover: 'portal-surface-hover hover:border-sky-400/40 hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_12px_28px_-10px_rgba(56,189,248,0.22)]',
+    iconBox: 'bg-white/[0.06] border-white/[0.1] text-sky-300',
+    pillActive: 'border-sky-400/45 bg-sky-400/18 text-sky-200',
+    pillIdle: 'border-white/[0.09] bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white',
+    inputCls: 'border-white/[0.12] bg-[#0d0d11]/85 text-zinc-100 placeholder:text-zinc-500 focus:border-sky-400/70',
+    subtleBtn: 'portal-subtle-btn border-white/[0.12] text-zinc-200 hover:border-white/[0.2] hover:text-white backdrop-blur-md',
+    accentBtn: 'bg-sky-400 text-zinc-950 font-semibold hover:bg-sky-300 shadow-[0_1px_2px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.35)]',
+    accentText: 'text-sky-400',
+    accentSoft: 'bg-sky-400/14 text-sky-200 border-sky-400/30',
+    segmentedBg: 'portal-chip border-white/[0.1] backdrop-blur-md',
+    segmentedActive: 'bg-white/[0.16] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]',
+    divider: 'border-white/[0.08]',
+    previewFrameBg: 'bg-[#09090b] border-white/[0.08]',
   },
   {
     id: 'daylight',
-    name: '晴空极简',
-    subtitle: '清爽明亮 · 办公护眼',
+    name: '晴空画廊',
+    subtitle: '素净纸感 · 日间护眼',
     isDark: false,
-    swatch: ['#f8fafc', '#ffffff', '#0284c7'],
-    pageBg: 'bg-gradient-to-br from-slate-50 via-sky-50/40 to-slate-100 text-slate-900',
-    headerBg: 'border-slate-200/80 bg-white/80',
-    panelBg: 'border-slate-200 bg-white/95 shadow-xl',
+    swatch: ['#f5f6f8', '#ffffff', '#0284c7'],
+    accentHex: '#0284c7',
+    accentHoverHex: '#0369a1',
+    surfaceRgb: '255 255 255',
+    surfaceHoverRgb: '255 255 255',
+    panelRgb: '255 255 255',
+    pageBg: 'bg-[radial-gradient(ellipse_90%_55%_at_50%_-10%,rgba(2,132,199,0.08),transparent_68%)] bg-[#f5f6f8] text-slate-900',
+    headerBg: 'border-slate-900/[0.06] bg-[#f5f6f8]/75',
+    headerScrolledBg: 'border-slate-900/[0.1] bg-white/92 shadow-[0_8px_28px_rgba(15,23,42,0.06)]',
+    panelBg: 'portal-panel border-slate-900/12 shadow-[0_20px_50px_-12px_rgba(15,23,42,0.18)] backdrop-blur-2xl',
     textPrimary: 'text-slate-900',
-    textSecondary: 'text-slate-500',
-    textMuted: 'text-slate-400',
-    cardBg: 'border-slate-200/90 bg-white/90 shadow-sm backdrop-blur',
-    cardHover: 'hover:border-sky-400 hover:bg-white hover:shadow-lg hover:shadow-sky-500/10',
-    iconBox: 'bg-gradient-to-br from-sky-50 to-indigo-50 border-sky-200/70 text-sky-600',
-    pillActive: 'border-sky-500/40 bg-sky-50 text-sky-700',
-    pillIdle: 'border-slate-200 bg-white/80 text-slate-600 hover:text-slate-900',
-    inputCls: 'border-slate-200 bg-white text-slate-900 placeholder:text-slate-400 focus:border-sky-500',
-    subtleBtn: 'border-slate-200 bg-slate-100 text-slate-700 hover:border-slate-300 hover:bg-slate-200/70',
-    divider: 'border-slate-200/80',
+    textSecondary: 'text-slate-700',
+    textMuted: 'text-slate-600',
+    cardBg: 'portal-surface border-slate-900/[0.1] shadow-[0_1px_2px_rgba(15,23,42,0.04),0_6px_20px_-12px_rgba(15,23,42,0.08)] backdrop-blur-xl',
+    cardHover: 'portal-surface-hover hover:border-sky-500/50 hover:shadow-[0_12px_28px_-10px_rgba(2,132,199,0.18)]',
+    iconBox: 'bg-slate-900/[0.05] border-slate-900/[0.08] text-sky-600',
+    pillActive: 'border-sky-600/40 bg-sky-500/12 text-sky-700',
+    pillIdle: 'border-slate-900/10 bg-white/70 text-slate-700 hover:border-slate-900/20 hover:bg-white/90 hover:text-slate-900',
+    inputCls: 'border-slate-900/12 bg-white/90 text-slate-900 placeholder:text-slate-500 focus:border-sky-600',
+    subtleBtn: 'portal-subtle-btn border-slate-900/12 text-slate-800 hover:border-slate-900/22 hover:text-slate-950 backdrop-blur-md',
+    accentBtn: 'bg-sky-600 text-white font-semibold hover:bg-sky-700 shadow-sm',
+    accentText: 'text-sky-600',
+    accentSoft: 'bg-sky-50/90 text-sky-700 border-sky-200',
+    segmentedBg: 'portal-chip border-slate-900/12 backdrop-blur-md',
+    segmentedActive: 'bg-white text-slate-900 shadow-sm',
+    divider: 'border-slate-900/[0.09]',
     previewFrameBg: 'bg-slate-100 border-slate-200',
   },
   {
     id: 'cyber',
     name: '赛博霓虹',
-    subtitle: '暗夜矩阵 + 青紫流光',
+    subtitle: '暗夜矩阵 · 蓝紫流光',
     isDark: true,
-    swatch: ['#090418', '#160b2e', '#e879f9'],
-    pageBg: 'bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-fuchsia-950/50 via-slate-950 to-black text-slate-100',
-    headerBg: 'border-fuchsia-500/20 bg-black/75',
-    panelBg: 'border-fuchsia-500/30 bg-slate-950/95 shadow-2xl shadow-fuchsia-500/10',
-    textPrimary: 'text-fuchsia-50',
-    textSecondary: 'text-cyan-200/70',
-    textMuted: 'text-fuchsia-300/50',
-    cardBg: 'border-fuchsia-500/25 bg-slate-950/80 backdrop-blur',
-    cardHover: 'hover:border-cyan-400/70 hover:bg-slate-900/90 hover:shadow-lg hover:shadow-cyan-500/20',
-    iconBox: 'bg-gradient-to-br from-fuchsia-500/20 to-cyan-500/20 border-fuchsia-500/30 text-cyan-300',
-    pillActive: 'border-cyan-400/50 bg-cyan-500/15 text-cyan-300',
-    pillIdle: 'border-fuchsia-500/20 bg-slate-950/70 text-slate-400 hover:text-cyan-200',
-    inputCls: 'border-fuchsia-500/30 bg-black/60 text-white placeholder:text-slate-500 focus:border-cyan-400',
-    subtleBtn: 'border-fuchsia-500/30 bg-fuchsia-950/30 text-fuchsia-200 hover:border-cyan-400/60 hover:text-cyan-200',
-    divider: 'border-fuchsia-500/20',
-    previewFrameBg: 'bg-black border-fuchsia-500/25',
+    swatch: ['#070412', '#120b24', '#22d3ee'],
+    accentHex: '#22d3ee',
+    accentHoverHex: '#67e8f9',
+    surfaceRgb: '16 10 32',
+    surfaceHoverRgb: '24 15 46',
+    panelRgb: '13 8 28',
+    pageBg: 'bg-[radial-gradient(ellipse_90%_55%_at_75%_-10%,rgba(217,70,239,0.14),transparent_65%),radial-gradient(ellipse_70%_45%_at_20%_0%,rgba(34,211,238,0.1),transparent_65%)] bg-[#070412] text-zinc-100',
+    headerBg: 'border-fuchsia-400/15 bg-[#070412]/65',
+    headerScrolledBg: 'border-fuchsia-400/25 bg-[#070412]/90 shadow-[0_8px_30px_rgba(217,70,239,0.14)]',
+    panelBg: 'portal-panel border-fuchsia-400/25 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.85)] backdrop-blur-2xl',
+    textPrimary: 'text-zinc-100',
+    textSecondary: 'text-cyan-100/80',
+    textMuted: 'text-fuchsia-200/70',
+    cardBg: 'portal-surface border-fuchsia-400/22 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl',
+    cardHover: 'portal-surface-hover hover:border-cyan-400/60 hover:shadow-[0_12px_30px_-10px_rgba(34,211,238,0.25)]',
+    iconBox: 'bg-fuchsia-500/12 border-fuchsia-400/25 text-cyan-300',
+    pillActive: 'border-cyan-400/50 bg-cyan-400/18 text-cyan-200',
+    pillIdle: 'border-fuchsia-400/20 bg-white/[0.04] text-zinc-300 hover:border-cyan-400/40 hover:text-cyan-100',
+    inputCls: 'border-fuchsia-400/25 bg-[#0a0614]/85 text-white placeholder:text-zinc-500 focus:border-cyan-400',
+    subtleBtn: 'portal-subtle-btn border-fuchsia-400/25 text-fuchsia-100 hover:border-cyan-400/55 hover:text-cyan-100 backdrop-blur-md',
+    accentBtn: 'bg-cyan-400 text-zinc-950 font-semibold hover:bg-cyan-300 shadow-[0_0_20px_rgba(34,211,238,0.25)]',
+    accentText: 'text-cyan-300',
+    accentSoft: 'bg-cyan-400/15 text-cyan-200 border-cyan-400/30',
+    segmentedBg: 'portal-chip border-fuchsia-400/20 backdrop-blur-md',
+    segmentedActive: 'bg-cyan-400/22 text-cyan-100 shadow-[inset_0_1px_0_rgba(34,211,238,0.25)]',
+    divider: 'border-fuchsia-400/18',
+    previewFrameBg: 'bg-[#070412] border-fuchsia-400/20',
   },
   {
     id: 'sunset',
     name: '晨曦暖阳',
-    subtitle: '暖调琥珀 · 复古质感',
+    subtitle: '深炭琥珀 · 温暖质感',
     isDark: true,
-    swatch: ['#1c1117', '#2c181d', '#f59e0b'],
-    pageBg: 'bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-amber-950/40 via-stone-950 to-stone-950 text-stone-100',
-    headerBg: 'border-amber-500/15 bg-stone-950/80',
-    panelBg: 'border-stone-800 bg-stone-900/95 shadow-2xl',
-    textPrimary: 'text-amber-50',
-    textSecondary: 'text-stone-400',
-    textMuted: 'text-stone-500',
-    cardBg: 'border-stone-800 bg-stone-900/80 backdrop-blur',
-    cardHover: 'hover:border-amber-500/50 hover:bg-stone-900 hover:shadow-lg hover:shadow-amber-500/10',
-    iconBox: 'bg-gradient-to-br from-amber-500/20 to-rose-500/20 border-amber-500/25 text-amber-300',
-    pillActive: 'border-amber-500/40 bg-amber-500/15 text-amber-300',
-    pillIdle: 'border-stone-800 bg-stone-900/70 text-stone-400 hover:text-stone-200',
-    inputCls: 'border-stone-800 bg-stone-950/80 text-stone-100 placeholder:text-stone-500 focus:border-amber-500',
-    subtleBtn: 'border-stone-700 bg-stone-800/80 text-stone-300 hover:border-amber-500/40 hover:text-white',
-    divider: 'border-stone-800/80',
-    previewFrameBg: 'bg-stone-950 border-stone-800',
+    swatch: ['#110e0c', '#1c1613', '#f59e0b'],
+    accentHex: '#f59e0b',
+    accentHoverHex: '#fbbf24',
+    surfaceRgb: '26 21 18',
+    surfaceHoverRgb: '36 29 25',
+    panelRgb: '24 20 17',
+    pageBg: 'bg-[radial-gradient(ellipse_90%_55%_at_50%_-10%,rgba(245,158,11,0.13),transparent_68%)] bg-[#110e0c] text-stone-100',
+    headerBg: 'border-amber-400/10 bg-[#110e0c]/65',
+    headerScrolledBg: 'border-amber-400/20 bg-[#110e0c]/90 shadow-[0_8px_30px_rgba(0,0,0,0.45)]',
+    panelBg: 'portal-panel border-stone-700/80 shadow-2xl backdrop-blur-2xl',
+    textPrimary: 'text-stone-100',
+    textSecondary: 'text-stone-300',
+    textMuted: 'text-stone-400',
+    cardBg: 'portal-surface border-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl',
+    cardHover: 'portal-surface-hover hover:border-amber-400/45 hover:shadow-[0_12px_28px_-10px_rgba(245,158,11,0.2)]',
+    iconBox: 'bg-amber-500/12 border-amber-500/22 text-amber-300',
+    pillActive: 'border-amber-400/45 bg-amber-400/18 text-amber-200',
+    pillIdle: 'border-white/[0.1] bg-white/[0.04] text-stone-300 hover:bg-white/[0.08] hover:text-stone-100',
+    inputCls: 'border-stone-700/80 bg-[#14100e]/85 text-stone-100 placeholder:text-stone-500 focus:border-amber-400',
+    subtleBtn: 'portal-subtle-btn border-stone-600/75 text-stone-200 hover:border-amber-400/45 hover:text-white backdrop-blur-md',
+    accentBtn: 'bg-amber-400 text-stone-950 font-semibold hover:bg-amber-300 shadow-sm',
+    accentText: 'text-amber-400',
+    accentSoft: 'bg-amber-400/15 text-amber-200 border-amber-400/30',
+    segmentedBg: 'portal-chip border-white/[0.1] backdrop-blur-md',
+    segmentedActive: 'bg-amber-400/24 text-amber-100',
+    divider: 'border-white/[0.09]',
+    previewFrameBg: 'bg-[#110e0c] border-stone-800',
   },
   {
     id: 'forest',
     name: '森林幽境',
-    subtitle: '深翠护眼 · 沉稳静谧',
+    subtitle: '深翠松雾 · 沉稳护眼',
     isDark: true,
-    swatch: ['#031510', '#07241c', '#10b981'],
-    pageBg: 'bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-emerald-950/60 via-slate-950 to-slate-950 text-emerald-50',
-    headerBg: 'border-emerald-900/60 bg-slate-950/80',
-    panelBg: 'border-emerald-900/70 bg-slate-950/95 shadow-2xl',
+    swatch: ['#06110e', '#0b1c17', '#34d399'],
+    accentHex: '#34d399',
+    accentHoverHex: '#6ee7b7',
+    surfaceRgb: '11 29 24',
+    surfaceHoverRgb: '16 42 35',
+    panelRgb: '9 24 20',
+    pageBg: 'bg-[radial-gradient(ellipse_90%_55%_at_50%_-10%,rgba(52,211,153,0.12),transparent_68%)] bg-[#06110e] text-emerald-50',
+    headerBg: 'border-emerald-400/10 bg-[#06110e]/65',
+    headerScrolledBg: 'border-emerald-400/20 bg-[#06110e]/90 shadow-[0_8px_30px_rgba(0,0,0,0.45)]',
+    panelBg: 'portal-panel border-emerald-800/80 shadow-2xl backdrop-blur-2xl',
     textPrimary: 'text-emerald-50',
-    textSecondary: 'text-emerald-200/65',
-    textMuted: 'text-emerald-300/40',
-    cardBg: 'border-emerald-900/50 bg-emerald-950/35 backdrop-blur',
-    cardHover: 'hover:border-emerald-400/50 hover:bg-emerald-950/55 hover:shadow-lg hover:shadow-emerald-500/10',
-    iconBox: 'bg-gradient-to-br from-emerald-500/20 to-teal-500/20 border-emerald-500/25 text-emerald-300',
-    pillActive: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300',
-    pillIdle: 'border-emerald-900/50 bg-emerald-950/30 text-emerald-200/70 hover:text-emerald-100',
-    inputCls: 'border-emerald-900/60 bg-slate-950/70 text-emerald-50 placeholder:text-emerald-200/40 focus:border-emerald-400',
-    subtleBtn: 'border-emerald-800/70 bg-emerald-900/35 text-emerald-200 hover:border-emerald-500/50 hover:text-white',
-    divider: 'border-emerald-900/50',
-    previewFrameBg: 'bg-slate-950 border-emerald-900/60',
+    textSecondary: 'text-emerald-100/80',
+    textMuted: 'text-emerald-200/65',
+    cardBg: 'portal-surface border-emerald-400/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl',
+    cardHover: 'portal-surface-hover hover:border-emerald-400/45 hover:shadow-[0_12px_28px_-10px_rgba(52,211,153,0.2)]',
+    iconBox: 'bg-emerald-500/12 border-emerald-400/22 text-emerald-300',
+    pillActive: 'border-emerald-400/45 bg-emerald-400/18 text-emerald-200',
+    pillIdle: 'border-emerald-400/15 bg-white/[0.04] text-emerald-100/80 hover:bg-white/[0.08] hover:text-emerald-50',
+    inputCls: 'border-emerald-800/70 bg-[#071410]/85 text-emerald-50 placeholder:text-emerald-200/45 focus:border-emerald-400',
+    subtleBtn: 'portal-subtle-btn border-emerald-700/70 text-emerald-100 hover:border-emerald-400/50 hover:text-white backdrop-blur-md',
+    accentBtn: 'bg-emerald-400 text-emerald-950 font-semibold hover:bg-emerald-300 shadow-sm',
+    accentText: 'text-emerald-400',
+    accentSoft: 'bg-emerald-400/15 text-emerald-200 border-emerald-400/30',
+    segmentedBg: 'portal-chip border-emerald-400/18 backdrop-blur-md',
+    segmentedActive: 'bg-emerald-400/24 text-emerald-50',
+    divider: 'border-emerald-400/14',
+    previewFrameBg: 'bg-[#06110e] border-emerald-900/60',
   },
   {
     id: 'glass',
     name: '星云磨砂',
-    subtitle: '弥散渐变 · 高透玻璃态',
+    subtitle: '弥散星辉 · 高透玻璃',
     isDark: true,
-    swatch: ['#1e1b4b', '#312e81', '#38bdf8'],
-    pageBg: 'bg-gradient-to-br from-indigo-950 via-slate-900 to-cyan-950 text-white',
-    headerBg: 'border-white/10 bg-white/5 backdrop-blur-xl',
-    panelBg: 'border-white/15 bg-slate-900/85 backdrop-blur-2xl shadow-2xl',
+    swatch: ['#131129', '#1e1b4b', '#60a5fa'],
+    accentHex: '#60a5fa',
+    accentHoverHex: '#93c5fd',
+    surfaceRgb: '20 24 48',
+    surfaceHoverRgb: '30 36 68',
+    panelRgb: '18 22 42',
+    pageBg: 'bg-[radial-gradient(ellipse_at_top_left,rgba(99,102,241,0.28),transparent_55%),radial-gradient(ellipse_at_bottom_right,rgba(6,182,212,0.2),transparent_55%)] bg-[#0c0e1d] text-white',
+    headerBg: 'border-white/[0.1] bg-white/[0.04] backdrop-blur-2xl',
+    headerScrolledBg: 'border-white/[0.16] bg-[#0f1224]/82 backdrop-blur-2xl shadow-[0_8px_32px_rgba(0,0,0,0.35)]',
+    panelBg: 'portal-panel border-white/[0.18] backdrop-blur-2xl shadow-2xl',
     textPrimary: 'text-white',
-    textSecondary: 'text-slate-300',
-    textMuted: 'text-slate-400',
-    cardBg: 'border-white/15 bg-white/[0.07] backdrop-blur-xl',
-    cardHover: 'hover:border-white/35 hover:bg-white/[0.12] hover:shadow-xl hover:shadow-indigo-500/20',
-    iconBox: 'bg-white/15 border-white/20 text-sky-200',
-    pillActive: 'border-white/30 bg-white/20 text-white',
-    pillIdle: 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white',
-    inputCls: 'border-white/15 bg-white/10 text-white placeholder:text-slate-300/60 focus:border-sky-300',
-    subtleBtn: 'border-white/15 bg-white/10 text-slate-100 hover:bg-white/20',
-    divider: 'border-white/10',
-    previewFrameBg: 'bg-black/30 border-white/15',
+    textSecondary: 'text-slate-200',
+    textMuted: 'text-slate-300',
+    cardBg: 'portal-surface border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl',
+    cardHover: 'portal-surface-hover hover:border-white/[0.3] hover:shadow-[0_14px_34px_-10px_rgba(99,102,241,0.28)]',
+    iconBox: 'bg-white/[0.12] border-white/[0.18] text-sky-200',
+    pillActive: 'border-white/35 bg-white/20 text-white',
+    pillIdle: 'border-white/[0.12] bg-white/[0.06] text-slate-200 hover:bg-white/[0.12] hover:text-white',
+    inputCls: 'border-white/[0.16] bg-white/[0.08] text-white placeholder:text-slate-300/60 focus:border-sky-300',
+    subtleBtn: 'portal-subtle-btn border-white/[0.18] text-slate-100 hover:border-white/[0.3] backdrop-blur-md',
+    accentBtn: 'bg-white text-slate-950 font-semibold hover:bg-sky-100 shadow-sm',
+    accentText: 'text-sky-300',
+    accentSoft: 'bg-white/15 text-white border-white/25',
+    segmentedBg: 'portal-chip border-white/[0.16] backdrop-blur-md',
+    segmentedActive: 'bg-white/22 text-white',
+    divider: 'border-white/[0.14]',
+    previewFrameBg: 'bg-black/35 border-white/[0.14]',
   },
 ]
 
@@ -167,30 +244,57 @@ export interface PortalPrefs {
   viewMode: PortalViewMode
   columns: PortalColumnSetting
   enableLiveIframe: boolean
+  surfaceOpacity: number
 }
 
 const PREFS_STORAGE_KEY = 'homelab_portal_prefs_v1'
+const PREFS_CUSTOMIZED_KEY = 'homelab_portal_prefs_customized_v1'
+
+export function sanitizePortalPrefs(raw: any): PortalPrefs {
+  const parsed = raw && typeof raw === 'object' ? raw : {}
+  const themeExists = PORTAL_THEMES.some((t) => t.id === parsed.theme)
+  const rawOpacity = Number(parsed.surfaceOpacity)
+  const surfaceOpacity = Number.isFinite(rawOpacity)
+    ? Math.min(100, Math.max(15, Math.round(rawOpacity)))
+    : 75
+  return {
+    theme: themeExists ? parsed.theme : 'aurora',
+    viewMode: ['compact', 'standard', 'preview'].includes(parsed.viewMode) ? parsed.viewMode : 'standard',
+    columns: [0, 2, 3, 4, 5, 6].includes(Number(parsed.columns)) ? (Number(parsed.columns) as PortalColumnSetting) : 0,
+    enableLiveIframe: typeof parsed.enableLiveIframe === 'boolean' ? parsed.enableLiveIframe : true,
+    surfaceOpacity,
+  }
+}
 
 export function loadPortalPrefs(): PortalPrefs {
   try {
     const raw = localStorage.getItem(PREFS_STORAGE_KEY)
     if (raw) {
-      const parsed = JSON.parse(raw)
-      return {
-        theme: parsed.theme || 'aurora',
-        viewMode: ['compact', 'standard', 'preview'].includes(parsed.viewMode) ? parsed.viewMode : 'standard',
-        columns: [0, 2, 3, 4, 5, 6].includes(Number(parsed.columns)) ? (Number(parsed.columns) as PortalColumnSetting) : 0,
-        enableLiveIframe: typeof parsed.enableLiveIframe === 'boolean' ? parsed.enableLiveIframe : true,
-      }
+      return sanitizePortalPrefs(JSON.parse(raw))
     }
   } catch {
     // ignore storage errors
   }
-  return {
-    theme: 'aurora',
-    viewMode: 'standard',
-    columns: 0,
-    enableLiveIframe: true,
+  return sanitizePortalPrefs(null)
+}
+
+export function isPortalPrefsCustomized(): boolean {
+  try {
+    return localStorage.getItem(PREFS_CUSTOMIZED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function markPortalPrefsCustomized(val = true): void {
+  try {
+    if (val) {
+      localStorage.setItem(PREFS_CUSTOMIZED_KEY, '1')
+    } else {
+      localStorage.removeItem(PREFS_CUSTOMIZED_KEY)
+    }
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -207,12 +311,12 @@ export function getThemeById(id: string): PortalTheme {
 }
 
 const THEME_I18N_MAP: Record<string, { nameEn: string; subtitleEn: string }> = {
-  aurora: { nameEn: 'Aurora Abyss', subtitleEn: 'Deep night sky + subtle aurora' },
-  daylight: { nameEn: 'Daylight Minimal', subtitleEn: 'Crisp bright · eye-friendly' },
-  cyber: { nameEn: 'Cyber Neon', subtitleEn: 'Dark matrix + cyan-violet glow' },
-  sunset: { nameEn: 'Warm Sunset', subtitleEn: 'Warm amber · vintage tone' },
+  aurora: { nameEn: 'Obsidian Aurora', subtitleEn: 'Obsidian base · cool aurora' },
+  daylight: { nameEn: 'Daylight Gallery', subtitleEn: 'Crisp paper · eye-friendly' },
+  cyber: { nameEn: 'Cyber Neon', subtitleEn: 'Dark matrix · cyan-violet glow' },
+  sunset: { nameEn: 'Warm Sunset', subtitleEn: 'Charcoal amber · warm tone' },
   forest: { nameEn: 'Forest Mist', subtitleEn: 'Deep emerald · calm & restful' },
-  glass: { nameEn: 'Nebula Glass', subtitleEn: 'Soft gradient · frosted glass' },
+  glass: { nameEn: 'Nebula Glass', subtitleEn: 'Soft aura · frosted glass' },
 }
 
 export function getThemeLabel(theme: PortalTheme): string {

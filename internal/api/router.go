@@ -53,6 +53,8 @@ func NewRouter(
 	{
 		// 公开接口（前台引导页 & 内网探针）
 		apiGroup.GET("/public/lan-probe", portalH.LANProbe)
+		apiGroup.GET("/portal/ip-info", portalH.IPInfo)
+		apiGroup.GET("/portal/default-nav", portalH.GetDefaultPortalNav)
 		apiGroup.GET("/portal/services", portalH.ListPortalServices)
 		apiGroup.GET("/portal/services/:id/favicon", portalH.ServiceFavicon)
 		apiGroup.GET("/portal/services/:id/preview", portalH.ServicePreview)
@@ -83,6 +85,9 @@ func NewRouter(
 			adminGroup.GET("/dashboard", adminH.Dashboard)
 			adminGroup.GET("/settings", adminH.GetSettings)
 			adminGroup.PUT("/settings", adminH.SaveSettings)
+			adminGroup.GET("/default-portal", portalH.GetDefaultPortalNav)
+			adminGroup.PUT("/default-portal", portalH.SaveDefaultPortalNav)
+			adminGroup.DELETE("/default-portal", portalH.ResetDefaultPortalNav)
 
 			adminGroup.GET("/users", adminH.ListUsers)
 			adminGroup.POST("/users", adminH.CreateUser)

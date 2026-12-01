@@ -1,32 +1,31 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
 import { RouterLink } from 'vue-router'
 import {
-  Search, Settings, LogIn, LogOut, Wifi, Globe, RefreshCw,
-  Palette, LayoutGrid, Rows3, Monitor, Check, Image as ImageIcon,
+  Settings, LogOut, RefreshCw, Palette,
   Plus, SlidersHorizontal, Download, Upload, RotateCcw, Cloud, HardDrive,
-  ChevronLeft, ChevronRight
+  ChevronLeft, ChevronRight, Menu, X
 } from 'lucide-vue-next'
-import { api, type BingWallpaperItem, type PortalService } from '@/api/client'
+import { api, type BingWallpaperItem, type PortalIPInfo, type PortalService } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { confirmAction } from '@/composables/useConfirm'
 import ServiceCard from '@/components/ServiceCard.vue'
 import BookmarkCard from '@/components/BookmarkCard.vue'
 import BookmarkModal from '@/components/BookmarkModal.vue'
 import PortalSearchBar from '@/components/PortalSearchBar.vue'
+import PortalIPBadge from '@/components/PortalIPBadge.vue'
 import WallpaperLayer from '@/components/WallpaperLayer.vue'
-import WallpaperModal from '@/components/WallpaperModal.vue'
+import AppearanceModal from '@/components/AppearanceModal.vue'
 import LanguageToggle from '@/components/LanguageToggle.vue'
 import { withViewTransition } from '@/utils/modernWeb'
-import { L, displaySiteTitle, displayGroupName } from '@/i18n'
+import { L, displaySiteTitle, displayGroupName, locale } from '@/i18n'
 import {
-  PORTAL_THEMES,
   computeCardDensity,
   computeGridClass,
   getThemeById,
-  getThemeLabel,
-  getThemeSubtitle,
+  isPortalPrefsCustomized,
   loadPortalPrefs,
+  markPortalPrefsCustomized,
   savePortalPrefs,
   type PortalColumnSetting,
   type PortalViewMode,
@@ -38,12 +37,16 @@ import {
   createDefaultBookmarks,
   displayBookmarkGroup,
   exportPortalNavJson,
+  isPortalNavCustomized,
   loadLocalWallpaperBlob,
   loadPortalNavState,
+  markPortalNavCustomized,
   parseImportedNavJson,
+  sanitizeDefaultPortalConfig,
   sanitizePortalNavState,
   saveLocalWallpaperBlob,
   savePortalNavState,
+  type DefaultPortalConfig,
   type NavBookmark,
   type PortalNavState,
   type SearchEngine,
@@ -62,8 +65,10 @@ const activeBookmarkGroup = ref(ALL_GROUP)
 const sectionScope = ref<'all' | 'services' | 'bookmarks'>('all')
 const detectedIsLAN = ref(true)
 const clientIP = ref('')
-const popoverEl = ref<HTMLElement | null>(null)
-const hasNativePopover = typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover')
+const ipInfo = ref<PortalIPInfo | null>(null)
+const ipLoading = ref(false)
+const mobileMenuOpen = ref(false)
+const adminDefaultConfig = ref<DefaultPortalConfig | null>(null)
 
 const savedMode = localStorage.getItem('homelab_network_mode') as 'auto' | 'lan' | 'wan' | null
 const networkMode = ref<'auto' | 'lan' | 'wan'>(savedMode || 'auto')
@@ -73,7 +78,8 @@ const navState = reactive<PortalNavState>(loadPortalNavState())
 
 // 本地壁纸 ObjectURL（来自 IndexedDB）
 const localBlobUrl = ref('')
-const wallpaperModalOpen = ref(false)
+const appearanceModalOpen = ref(false)
+const appearanceInitialTab = ref<'theme' | 'wallpaper'>('theme')
 const bingItems = ref<BingWallpaperItem[]>([])
 
 // 网址添加/编辑与管理状态
@@ -83,15 +89,22 @@ const manageBookmarks = ref(false)
 const importFileEl = ref<HTMLInputElement | null>(null)
 const navNotice = ref('')
 
-// 云同步状态
+// 云同步与默认配置应用守卫状态
 const cloudSyncState = ref<'local' | 'syncing' | 'synced' | 'error'>('local')
 let cloudReady = false
 let applyingCloud = false
+let applyingDefault = false
+let applyingDefaultPrefs = false
 let syncTimer: ReturnType<typeof setTimeout> | undefined
 
 watch(
   () => ({ ...prefs }),
-  (val) => savePortalPrefs(val),
+  (val) => {
+    if (!applyingDefaultPrefs) {
+      markPortalPrefsCustomized(true)
+    }
+    savePortalPrefs(val)
+  },
   { deep: true }
 )
 
@@ -99,13 +112,22 @@ watch(
   navState,
   (val) => {
     const snapshot = sanitizePortalNavState(val)
-    savePortalNavState(snapshot)
-    if (!applyingCloud && cloudReady && auth.authenticated) {
-      scheduleCloudSave(snapshot)
+    if (!applyingCloud && !applyingDefault) {
+      markPortalNavCustomized(true)
+      savePortalNavState(snapshot)
+      if (cloudReady && auth.authenticated) {
+        scheduleCloudSave(snapshot)
+      }
+    } else if (applyingCloud) {
+      savePortalNavState(snapshot)
     }
   },
   { deep: true }
 )
+
+watch(locale, () => {
+  void loadIPInfo(false)
+})
 
 const activeTheme = computed(() => getThemeById(prefs.theme))
 const gridClass = computed(() => computeGridClass(prefs.columns, prefs.viewMode))
@@ -119,18 +141,42 @@ const allEngines = computed<SearchEngine[]>(() => [
 
 watchEffect(() => {
   if (typeof document === 'undefined') return
-  document.documentElement.dataset.colorScheme = activeTheme.value.isDark ? 'dark' : 'light'
+  const root = document.documentElement
+  const surfaceAlpha = Math.min(1, Math.max(0.15, prefs.surfaceOpacity / 100))
+  const panelAlpha = Math.min(0.97, surfaceAlpha + 0.14)
+  root.dataset.colorScheme = activeTheme.value.isDark ? 'dark' : 'light'
+  root.style.setProperty('--brand-accent', activeTheme.value.accentHex)
+  root.style.setProperty('--brand-accent-hover', activeTheme.value.accentHoverHex)
+  root.style.setProperty('--portal-surface-rgb', activeTheme.value.surfaceRgb)
+  root.style.setProperty('--portal-surface-hover-rgb', activeTheme.value.surfaceHoverRgb)
+  root.style.setProperty('--portal-panel-rgb', activeTheme.value.panelRgb)
+  root.style.setProperty('--portal-surface-alpha', String(surfaceAlpha))
+  root.style.setProperty('--portal-panel-alpha', String(panelAlpha))
 })
 
 onBeforeUnmount(() => {
   if (typeof document !== 'undefined') {
-    document.documentElement.dataset.colorScheme = 'dark'
+    const root = document.documentElement
+    root.classList.remove('portal-has-bottom-bar')
+    root.dataset.colorScheme = 'dark'
+    root.style.removeProperty('--brand-accent')
+    root.style.removeProperty('--brand-accent-hover')
+    root.style.removeProperty('--portal-surface-rgb')
+    root.style.removeProperty('--portal-surface-hover-rgb')
+    root.style.removeProperty('--portal-panel-rgb')
+    root.style.removeProperty('--portal-surface-alpha')
+    root.style.removeProperty('--portal-panel-alpha')
   }
   if (localBlobUrl.value) {
     URL.revokeObjectURL(localBlobUrl.value)
   }
   if (syncTimer) clearTimeout(syncTimer)
 })
+
+function openAppearance(tab: 'theme' | 'wallpaper' = 'theme') {
+  appearanceInitialTab.value = tab
+  appearanceModalOpen.value = true
+}
 
 function showNotice(msg: string) {
   navNotice.value = msg
@@ -160,6 +206,51 @@ function scheduleCloudSave(snapshot: PortalNavState) {
   }, 600)
 }
 
+async function applyDefaultConfigToState(cfg: DefaultPortalConfig) {
+  applyingDefault = true
+  navState.bookmarks = cfg.bookmarks.map((b) => ({ ...b }))
+  navState.customEngines = cfg.customEngines.map((e) => ({ ...e }))
+  navState.activeEngineId = cfg.activeEngineId
+  navState.translateProvider = cfg.translateProvider
+  navState.showClock = cfg.showClock
+  const keepLocalWallpaper = navState.wallpaper.mode === 'local' && Boolean(localBlobUrl.value)
+  if (!keepLocalWallpaper) {
+    navState.wallpaper = { ...cfg.wallpaper }
+    if (cfg.wallpaper.mode === 'bing' && bingItems.value.length === 0) {
+      void loadBingWallpaperMeta()
+    }
+  }
+  if (!isPortalPrefsCustomized() && cfg.appearance) {
+    applyingDefaultPrefs = true
+    prefs.theme = cfg.appearance.theme
+    prefs.viewMode = cfg.appearance.viewMode
+    prefs.columns = cfg.appearance.columns
+    prefs.enableLiveIframe = cfg.appearance.enableLiveIframe
+    prefs.surfaceOpacity = cfg.appearance.surfaceOpacity
+  }
+  await nextTick()
+  applyingDefault = false
+  applyingDefaultPrefs = false
+}
+
+async function applyAdminDefaultIfAppropriate() {
+  const cfg = adminDefaultConfig.value
+  if (!cfg) return
+  if (!isPortalPrefsCustomized() && cfg.appearance) {
+    applyingDefaultPrefs = true
+    prefs.theme = cfg.appearance.theme
+    prefs.viewMode = cfg.appearance.viewMode
+    prefs.columns = cfg.appearance.columns
+    prefs.enableLiveIframe = cfg.appearance.enableLiveIframe
+    prefs.surfaceOpacity = cfg.appearance.surfaceOpacity
+    await nextTick()
+    applyingDefaultPrefs = false
+  }
+  if (!auth.authenticated && !isPortalNavCustomized()) {
+    await applyDefaultConfigToState(cfg)
+  }
+}
+
 async function syncWithCloudIfNeeded() {
   if (!auth.authenticated) {
     cloudReady = false
@@ -177,6 +268,7 @@ async function syncWithCloudIfNeeded() {
       navState.bookmarks = parsed.bookmarks
       navState.customEngines = parsed.customEngines
       navState.activeEngineId = parsed.activeEngineId
+      navState.translateProvider = parsed.translateProvider
       navState.showClock = parsed.showClock
       if (keepLocalWallpaper) {
         navState.wallpaper = {
@@ -190,9 +282,13 @@ async function syncWithCloudIfNeeded() {
             ? { ...parsed.wallpaper, mode: 'none', hasLocalBlob: false }
             : parsed.wallpaper
       }
+      await nextTick()
       applyingCloud = false
       cloudSyncState.value = 'synced'
     } else {
+      if (!isPortalNavCustomized() && adminDefaultConfig.value) {
+        await applyDefaultConfigToState(adminDefaultConfig.value)
+      }
       const snapshot = sanitizePortalNavState(navState)
       await api.savePortalPrefs({
         ...snapshot,
@@ -206,19 +302,10 @@ async function syncWithCloudIfNeeded() {
     }
     cloudReady = true
   } catch {
+    applyingCloud = false
     cloudReady = true
     cloudSyncState.value = 'error'
   }
-}
-
-function toggleAppearancePopoverFallback() {
-  if (hasNativePopover || !popoverEl.value) return
-  popoverEl.value.classList.toggle(':popover-open')
-}
-
-function hideAppearancePopoverFallback() {
-  if (hasNativePopover || !popoverEl.value) return
-  popoverEl.value.classList.remove(':popover-open')
 }
 
 function setNetworkMode(mode: 'auto' | 'lan' | 'wan') {
@@ -248,6 +335,10 @@ function setViewMode(mode: PortalViewMode) {
   withViewTransition(() => {
     prefs.viewMode = mode
   })
+}
+
+function setColumns(cols: PortalColumnSetting) {
+  prefs.columns = cols
 }
 
 const serviceGroups = computed(() => {
@@ -299,25 +390,10 @@ const filteredBookmarks = computed(() => {
 
 const onlineCount = computed(() => services.value.filter((s) => s.health_status === 'online').length)
 
-const viewModeOptions = computed<{ key: PortalViewMode; label: string; icon: any }[]>(() => [
-  { key: 'compact', label: L('紧凑图标', 'Compact'), icon: LayoutGrid },
-  { key: 'standard', label: L('标准卡片', 'Cards'), icon: Rows3 },
-  { key: 'preview', label: L('页面预览', 'Preview'), icon: Monitor },
-])
-
-const columnOptions = computed<{ value: PortalColumnSetting; label: string }[]>(() => [
-  { value: 0, label: L('自动', 'Auto') },
-  { value: 2, label: L('2列', '2 Cols') },
-  { value: 3, label: L('3列', '3 Cols') },
-  { value: 4, label: L('4列', '4 Cols') },
-  { value: 5, label: L('5列', '5 Cols') },
-  { value: 6, label: L('6列', '6 Cols') },
-])
-
 const densityHint = computed(() => {
-  if (cardDensity.value === 'lg') return L('大号舒展布局', 'Spacious layout')
-  if (cardDensity.value === 'sm') return L('高密度紧凑自适应', 'High-density compact')
-  return L('均衡标准布局', 'Balanced layout')
+  if (cardDensity.value === 'lg') return L('大号舒展', 'Spacious')
+  if (cardDensity.value === 'sm') return L('高密度紧凑', 'Compact')
+  return L('均衡标准', 'Balanced')
 })
 
 // 网址增删改与排序
@@ -401,7 +477,11 @@ async function resetDefaultBookmarks() {
   })
   if (!ok) return
   const existingUrls = new Set(navState.bookmarks.map((b) => b.url))
-  const defaults = createDefaultBookmarks().filter((b) => !existingUrls.has(b.url))
+  const sourceDefaults =
+    adminDefaultConfig.value && adminDefaultConfig.value.bookmarks.length > 0
+      ? adminDefaultConfig.value.bookmarks.map((b) => ({ ...b }))
+      : createDefaultBookmarks()
+  const defaults = sourceDefaults.filter((b) => !existingUrls.has(b.url))
   navState.bookmarks = [...navState.bookmarks, ...defaults]
   showNotice(L(`已补充 ${defaults.length} 个默认推荐网址`, `Restored ${defaults.length} default bookmarks`))
 }
@@ -444,6 +524,7 @@ async function handleImportNavFile(e: Event) {
     navState.bookmarks = imported.bookmarks
     navState.customEngines = imported.customEngines
     navState.activeEngineId = imported.activeEngineId
+    navState.translateProvider = imported.translateProvider
     activeBookmarkGroup.value = ALL_GROUP
     showNotice(L('已导入导航配置', 'Imported navigation config'))
   } catch {
@@ -521,17 +602,41 @@ function stepBingWallpaper(delta: -1 | 1) {
   navState.wallpaper.bingIdx = next
 }
 
+const cloudSyncStateLabel = computed(() => {
+  if (cloudSyncState.value === 'syncing') return L('同步中', 'Syncing')
+  if (cloudSyncState.value === 'error') return L('同步异常', 'Sync error')
+  return L('已云同步', 'Synced')
+})
+
+async function loadIPInfo(refresh = false) {
+  ipLoading.value = true
+  try {
+    ipInfo.value = await api.portalIPInfo({ lang: locale.value, refresh })
+  } catch {
+    // 保持静默降级，不阻断门户使用
+  } finally {
+    ipLoading.value = false
+  }
+}
+
 async function loadAll() {
   loading.value = true
   try {
-    const [portalRes, probeRes] = await Promise.all([
+    const [portalRes, probeRes, defaultNavRes] = await Promise.all([
       api.portalServices(),
       api.lanProbe().catch(() => ({ ok: false, is_lan: true, client_ip: '' })),
+      api.getDefaultPortalNav().catch(() => null),
     ])
     services.value = portalRes.services || []
     siteTitle.value = portalRes.site_title || auth.siteTitle
     detectedIsLAN.value = probeRes.is_lan
     clientIP.value = probeRes.client_ip
+    if (defaultNavRes?.has_data && defaultNavRes.data) {
+      adminDefaultConfig.value = sanitizeDefaultPortalConfig(defaultNavRes.data)
+    } else {
+      adminDefaultConfig.value = null
+    }
+    await applyAdminDefaultIfAppropriate()
     if (services.value.length === 0) {
       sectionScope.value = 'all'
     }
@@ -548,6 +653,10 @@ async function handleLogout() {
 }
 
 onMounted(async () => {
+  if (typeof document !== 'undefined') {
+    document.documentElement.classList.add('portal-has-bottom-bar')
+  }
+
   const blob = await loadLocalWallpaperBlob()
   if (blob) {
     localBlobUrl.value = URL.createObjectURL(blob)
@@ -560,7 +669,9 @@ onMounted(async () => {
     void loadBingWallpaperMeta()
   }
 
-  await Promise.all([loadAll(), syncWithCloudIfNeeded()])
+  void loadIPInfo(false)
+  await loadAll()
+  await syncWithCloudIfNeeded()
 })
 
 const showServiceSection = computed(
@@ -582,235 +693,96 @@ const showBookmarkSection = computed(
 
   <div :class="['relative min-h-screen transition-colors duration-300', activeTheme.textPrimary]">
     <a href="#portal-main" class="skip-link">{{ L('跳至主页内容', 'Skip to main content') }}</a>
+    <h1 class="visually-hidden">{{ displaySiteTitle(siteTitle) }}</h1>
 
-    <!-- 顶部导航栏 -->
-    <header :class="['sticky top-0 z-30 border-b backdrop-blur-md transition-colors', activeTheme.headerBg]">
-      <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
-        <div class="flex items-center gap-3">
-          <div class="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500 to-indigo-600 text-white font-bold shadow-lg shadow-sky-500/20">
-            HL
-          </div>
-          <div>
-            <h1 :class="['text-base font-bold tracking-tight', activeTheme.textPrimary]">{{ displaySiteTitle(siteTitle) }}</h1>
-            <div :class="['flex items-center gap-2 text-xs', activeTheme.textSecondary]">
-              <span class="inline-flex items-center gap-1">
-                <Wifi v-if="detectedIsLAN" class="h-3 w-3 text-emerald-400" aria-hidden="true" />
-                <Globe v-else class="h-3 w-3 text-sky-400" aria-hidden="true" />
-                {{ detectedIsLAN ? L('当前局域网接入', 'LAN Access') : L('当前公网接入', 'WAN Access') }}
-              </span>
-              <span v-if="clientIP" :class="['hidden sm:inline', activeTheme.textMuted]">({{ clientIP }})</span>
-              <span v-if="services.length > 0">· {{ onlineCount }}/{{ services.length }} {{ L('在线', 'Online') }}</span>
-              <span v-else>· {{ navState.bookmarks.length }} {{ L('个导航网址', 'bookmarks') }}</span>
-            </div>
-          </div>
+    <!-- 轻盈右上角功能区（已移除左上角门户图标/标题与右上角登录按钮） -->
+    <div class="mx-auto max-w-7xl px-4 pt-4 sm:px-6 sm:pt-5">
+      <div class="flex items-center justify-end gap-1.5 sm:gap-2">
+        <!-- 统一外观与壁纸入口 -->
+        <button
+          type="button"
+          @click="openAppearance('theme')"
+          :class="['inline-flex items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 py-1.5 text-[13px] font-medium backdrop-blur-md transition-[background-color,border-color,color] duration-150 cursor-pointer', activeTheme.subtleBtn]"
+          :title="L('外观与壁纸定制', 'Appearance & Wallpaper')"
+        >
+          <Palette :class="['h-3.5 w-3.5', activeTheme.accentText]" aria-hidden="true" />
+          <span class="hidden sm:inline">{{ L('外观', 'Appearance') }}</span>
+        </button>
+
+        <div class="hidden sm:inline-flex">
+          <LanguageToggle variant="adaptive" compact :btn-class="activeTheme.subtleBtn" />
         </div>
 
+        <RouterLink
+          v-if="auth.isAdmin && auth.isLAN"
+          to="/admin/dashboard"
+          :class="['hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[13px] font-medium backdrop-blur-md transition-[background-color,border-color,color] duration-150', activeTheme.subtleBtn]"
+        >
+          <Settings :class="['h-3.5 w-3.5', activeTheme.accentText]" aria-hidden="true" />
+          <span>{{ L('控制台', 'Admin') }}</span>
+        </RouterLink>
+
+        <button
+          v-if="auth.authenticated"
+          type="button"
+          @click="handleLogout"
+          :class="['hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[13px] font-medium backdrop-blur-md transition-[background-color,border-color,color] duration-150 cursor-pointer', activeTheme.subtleBtn]"
+          :title="L('退出登录', 'Sign Out')"
+        >
+          <LogOut class="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{{ auth.user?.username }}</span>
+        </button>
+
+        <!-- 移动端折叠更多按钮 -->
+        <button
+          type="button"
+          :aria-expanded="mobileMenuOpen"
+          :aria-label="mobileMenuOpen ? L('关闭菜单', 'Close menu') : L('更多操作', 'More actions')"
+          @click="mobileMenuOpen = !mobileMenuOpen"
+          :class="['inline-flex sm:hidden items-center justify-center rounded-xl border p-2 backdrop-blur-md transition-[background-color,border-color,color] duration-150 cursor-pointer', activeTheme.subtleBtn]"
+        >
+          <X v-if="mobileMenuOpen" class="h-4 w-4" aria-hidden="true" />
+          <Menu v-else class="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+
+      <!-- 移动端展开浮卡（仅收纳语言、控制台与退出） -->
+      <div
+        v-if="mobileMenuOpen"
+        :class="['sm:hidden mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border p-3 backdrop-blur-xl', activeTheme.panelBg]"
+      >
         <div class="flex flex-wrap items-center gap-2">
-          <!-- 内外网路由切换（仅存在家庭服务时展示） -->
-          <div
-            v-if="services.length > 0"
-            role="group"
-            :aria-label="L('访问线路模式', 'Network route mode')"
-            :class="['inline-flex rounded-xl border p-0.5 text-xs', activeTheme.cardBg]"
-          >
-            <button
-              v-for="opt in [
-                { key: 'auto', label: L('自动', 'Auto') },
-                { key: 'lan', label: L('强制内网', 'Force LAN') },
-                { key: 'wan', label: L('强制外网', 'Force WAN') }
-              ]"
-              :key="opt.key"
-              type="button"
-              :aria-pressed="networkMode === opt.key"
-              @click="setNetworkMode(opt.key as any)"
-              :class="[
-                'rounded-lg px-2.5 py-1.5 font-medium transition',
-                networkMode === opt.key ? 'bg-sky-500 text-white shadow' : activeTheme.textSecondary
-              ]"
-            >
-              {{ opt.label }}
-            </button>
-          </div>
-
-          <!-- 壁纸设置按钮 -->
-          <button
-            type="button"
-            @click="wallpaperModalOpen = true"
-            :class="['inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition', activeTheme.subtleBtn]"
-            :title="L('设置背景壁纸', 'Configure background wallpaper')"
-          >
-            <ImageIcon class="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-            <span>{{ L('壁纸', 'Wallpaper') }}</span>
-          </button>
-
-          <!-- 原生 Popover：主题与布局定制 -->
-          <button
-            type="button"
-            popovertarget="portal-appearance-popover"
-            @click="toggleAppearancePopoverFallback"
-            :class="['inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition', activeTheme.subtleBtn]"
-          >
-            <Palette class="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-            <span>{{ L('主题与布局', 'Theme & Layout') }}</span>
-          </button>
-
-          <div
-            id="portal-appearance-popover"
-            ref="popoverEl"
-            popover="auto"
-            :aria-label="L('引导页外观定制', 'Portal Appearance')"
-            :class="['mwg-popover w-80 sm:w-96 rounded-2xl border p-4 space-y-4', activeTheme.panelBg]"
-          >
-            <div class="flex items-center justify-between">
-              <span :class="['text-xs font-semibold', activeTheme.textPrimary]">{{ L('引导页外观定制', 'Portal Appearance') }}</span>
-              <button
-                type="button"
-                popovertarget="portal-appearance-popover"
-                popovertargetaction="hide"
-                @click="hideAppearancePopoverFallback"
-                :class="['text-xs hover:underline', activeTheme.textMuted]"
-              >
-                {{ L('收起', 'Close') }}
-              </button>
-            </div>
-
-            <!-- 主题网格 -->
-            <div>
-              <div :class="['mb-2 text-[11px] font-medium', activeTheme.textSecondary]">{{ L('选择主题风格', 'Theme Style') }}</div>
-              <div class="grid grid-cols-2 gap-2">
-                <button
-                  v-for="t in PORTAL_THEMES"
-                  :key="t.id"
-                  type="button"
-                  :aria-pressed="prefs.theme === t.id"
-                  @click="setTheme(t.id)"
-                  :class="[
-                    'flex items-center justify-between rounded-xl border p-2 text-left transition',
-                    prefs.theme === t.id ? activeTheme.pillActive : activeTheme.pillIdle
-                  ]"
-                >
-                  <div class="flex items-center gap-2 min-w-0">
-                    <span
-                      class="h-5 w-5 shrink-0 rounded-full border border-white/20"
-                      :style="{ background: `linear-gradient(135deg, ${t.swatch[0]} 0%, ${t.swatch[1]} 55%, ${t.swatch[2]} 100%)` }"
-                    />
-                    <div class="min-w-0">
-                      <div class="truncate text-xs font-medium">{{ getThemeLabel(t) }}</div>
-                      <div class="truncate text-[10px] opacity-70">{{ getThemeSubtitle(t) }}</div>
-                    </div>
-                  </div>
-                  <Check v-if="prefs.theme === t.id" class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-
-            <!-- 卡片展示样式 -->
-            <div>
-              <div :class="['mb-2 text-[11px] font-medium', activeTheme.textSecondary]">{{ L('卡片显示样式', 'Card Style') }}</div>
-              <div class="grid grid-cols-3 gap-1.5">
-                <button
-                  v-for="vm in viewModeOptions"
-                  :key="vm.key"
-                  type="button"
-                  :aria-pressed="prefs.viewMode === vm.key"
-                  @click="setViewMode(vm.key)"
-                  :class="[
-                    'flex items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-medium transition',
-                    prefs.viewMode === vm.key ? activeTheme.pillActive : activeTheme.pillIdle
-                  ]"
-                >
-                  <component :is="vm.icon" class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{{ vm.label }}</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- 每行列数 + 自适应密度提示 -->
-            <div>
-              <div class="mb-2 flex items-center justify-between text-[11px]">
-                <span :class="activeTheme.textSecondary">{{ L('每行显示列数', 'Columns per Row') }}</span>
-                <span class="text-sky-400">{{ densityHint }}</span>
-              </div>
-              <div class="grid grid-cols-6 gap-1">
-                <button
-                  v-for="col in columnOptions"
-                  :key="col.value"
-                  type="button"
-                  :aria-pressed="prefs.columns === col.value"
-                  @click="prefs.columns = col.value"
-                  :class="[
-                    'rounded-lg border py-1.5 text-xs font-medium transition',
-                    prefs.columns === col.value ? activeTheme.pillActive : activeTheme.pillIdle
-                  ]"
-                >
-                  {{ col.label }}
-                </button>
-              </div>
-            </div>
-
-            <div class="space-y-2">
-              <label class="flex items-center justify-between rounded-xl border px-3 py-2 text-xs" :class="activeTheme.divider">
-                <span :class="activeTheme.textSecondary">{{ L('显示顶部时间与日期', 'Show clock & date') }}</span>
-                <input v-model="navState.showClock" type="checkbox" class="rounded border-slate-600 text-sky-500" />
-              </label>
-
-              <label v-if="prefs.viewMode === 'preview'" class="flex items-center justify-between rounded-xl border px-3 py-2 text-xs" :class="activeTheme.divider">
-                <span :class="activeTheme.textSecondary">{{ L('允许实时网页嵌入 (iframe)', 'Allow live iframe previews') }}</span>
-                <input v-model="prefs.enableLiveIframe" type="checkbox" class="rounded border-slate-600 text-sky-500" />
-              </label>
-            </div>
-          </div>
-
-          <button
-            v-if="services.length > 0 || auth.authenticated"
-            type="button"
-            @click="loadAll"
-            :class="['rounded-xl border p-2 transition', activeTheme.subtleBtn]"
-            :aria-label="L('刷新服务状态', 'Refresh services')"
-            :title="L('刷新状态', 'Refresh')"
-          >
-            <RefreshCw :class="['h-4 w-4', loading ? 'animate-spin' : '']" aria-hidden="true" />
-          </button>
-
-          <LanguageToggle variant="adaptive" compact />
-
+          <LanguageToggle variant="adaptive" compact :btn-class="activeTheme.subtleBtn" />
           <RouterLink
             v-if="auth.isAdmin && auth.isLAN"
             to="/admin/dashboard"
-            :class="['inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition', activeTheme.subtleBtn]"
+            @click="mobileMenuOpen = false"
+            :class="['inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[13px] font-medium', activeTheme.subtleBtn]"
           >
-            <Settings class="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-            <span>{{ L('管理后台', 'Admin') }}</span>
+            <Settings :class="['h-3.5 w-3.5', activeTheme.accentText]" aria-hidden="true" />
+            <span>{{ L('控制台', 'Admin') }}</span>
           </RouterLink>
-
-          <RouterLink
-            v-if="!auth.authenticated"
-            to="/login"
-            class="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-400 transition"
-          >
-            <LogIn class="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{{ L('登录', 'Sign In') }}</span>
-          </RouterLink>
-          <button
-            v-else
-            type="button"
-            @click="handleLogout"
-            :class="['inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs transition', activeTheme.subtleBtn]"
-          >
-            <LogOut class="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{{ auth.user?.username }} · {{ L('退出', 'Sign Out') }}</span>
-          </button>
         </div>
+        <button
+          v-if="auth.authenticated"
+          type="button"
+          @click="handleLogout(); mobileMenuOpen = false"
+          :class="['inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[13px] font-medium', activeTheme.subtleBtn]"
+        >
+          <LogOut class="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{{ L('退出', 'Sign Out') }} ({{ auth.user?.username }})</span>
+        </button>
       </div>
-    </header>
+    </div>
 
-    <!-- 主内容区 -->
-    <main id="portal-main" tabindex="-1" class="mx-auto max-w-7xl px-4 py-6 sm:px-6 focus:outline-none space-y-7">
-      <!-- 全能搜索引擎与时间栏 -->
+    <!-- 主内容区（预留固定底栏安全距离） -->
+    <main id="portal-main" tabindex="-1" class="mx-auto max-w-7xl px-4 pt-6 pb-24 sm:px-6 sm:pt-10 sm:pb-20 focus:outline-none space-y-8">
+      <!-- 放大版全能命令搜索与时钟 -->
       <PortalSearchBar
         :theme="activeTheme"
         :engines="allEngines"
         v-model:active-engine-id="navState.activeEngineId"
+        :translate-provider="navState.translateProvider"
         v-model:local-keyword="keyword"
         :services="services"
         :bookmarks="navState.bookmarks"
@@ -822,25 +794,34 @@ const showBookmarkSection = computed(
         @delete-engine="handleDeleteEngine"
       />
 
+      <!-- 当前 IP 地址与网络归属地微标 -->
+      <PortalIPBadge
+        :theme="activeTheme"
+        :has-wallpaper="hasWallpaper"
+        :ip-info="ipInfo"
+        :loading="ipLoading"
+        @refresh="loadIPInfo(true)"
+      />
+
       <!-- 操作提示横幅 -->
       <div
         v-if="navNotice"
         role="status"
-        class="mx-auto max-w-xl rounded-xl border border-sky-500/40 bg-sky-500/15 px-4 py-2 text-center text-xs font-medium text-sky-300 backdrop-blur"
+        :class="['mx-auto max-w-md rounded-xl border px-4 py-2 text-center text-[13px] font-medium backdrop-blur-md', activeTheme.accentSoft]"
       >
         {{ navNotice }}
       </div>
 
-      <!-- 范围切换（仅在有家庭服务时展示，方便隔离或并存浏览） -->
+      <!-- 范围切换栏（存在家庭服务时展示，筛选统一由顶部搜索框负责） -->
       <div v-if="services.length > 0" class="flex flex-wrap items-center justify-between gap-3">
-        <div role="group" :aria-label="L('内容板块切换', 'Section scope')" :class="['inline-flex rounded-xl border p-0.5 text-xs', activeTheme.cardBg]">
+        <div role="group" :aria-label="L('内容板块切换', 'Section scope')" :class="['inline-flex items-center rounded-xl border p-0.5 text-[13px]', activeTheme.segmentedBg]">
           <button
             type="button"
             :aria-pressed="sectionScope === 'all'"
             @click="sectionScope = 'all'"
             :class="[
-              'rounded-lg px-3 py-1.5 font-medium transition',
-              sectionScope === 'all' ? 'bg-sky-500 text-white shadow' : activeTheme.textSecondary
+              'rounded-[9px] px-3 py-1.5 font-medium transition-[background-color,color] duration-150 cursor-pointer',
+              sectionScope === 'all' ? activeTheme.segmentedActive : activeTheme.textSecondary
             ]"
           >
             {{ L('全部', 'All') }}
@@ -850,8 +831,8 @@ const showBookmarkSection = computed(
             :aria-pressed="sectionScope === 'services'"
             @click="sectionScope = 'services'"
             :class="[
-              'rounded-lg px-3 py-1.5 font-medium transition',
-              sectionScope === 'services' ? 'bg-sky-500 text-white shadow' : activeTheme.textSecondary
+              'rounded-[9px] px-3 py-1.5 font-medium tabular-nums transition-[background-color,color] duration-150 cursor-pointer',
+              sectionScope === 'services' ? activeTheme.segmentedActive : activeTheme.textSecondary
             ]"
           >
             {{ L('家庭服务', 'Services') }} ({{ services.length }})
@@ -861,36 +842,27 @@ const showBookmarkSection = computed(
             :aria-pressed="sectionScope === 'bookmarks'"
             @click="sectionScope = 'bookmarks'"
             :class="[
-              'rounded-lg px-3 py-1.5 font-medium transition',
-              sectionScope === 'bookmarks' ? 'bg-sky-500 text-white shadow' : activeTheme.textSecondary
+              'rounded-[9px] px-3 py-1.5 font-medium tabular-nums transition-[background-color,color] duration-150 cursor-pointer',
+              sectionScope === 'bookmarks' ? activeTheme.segmentedActive : activeTheme.textSecondary
             ]"
           >
             {{ L('网址导航', 'Bookmarks') }} ({{ navState.bookmarks.length }})
           </button>
         </div>
-
-        <div class="relative w-full sm:w-64">
-          <label for="portal-local-filter" class="visually-hidden">{{ L('筛选服务或网址', 'Filter services or bookmarks') }}</label>
-          <Search :class="['pointer-events-none absolute left-3 top-2.5 h-4 w-4', activeTheme.textMuted]" aria-hidden="true" />
-          <input
-            id="portal-local-filter"
-            v-model="keyword"
-            type="search"
-            enterkeyhint="search"
-            :class="['w-full rounded-xl border pl-9 pr-3 py-2 text-xs focus:outline-none', activeTheme.inputCls]"
-            :placeholder="L('筛选页面服务或网址...', 'Filter services or bookmarks...')"
-          />
-        </div>
       </div>
 
-      <!-- 家庭服务区块 -->
+      <!-- 家庭服务区块（包含线路模式与刷新状态控件） -->
       <section v-if="showServiceSection" :aria-label="L('家庭内网与自建服务', 'Home Services')" class="space-y-4">
         <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div class="flex flex-wrap items-center gap-2">
-            <h2 :class="['text-sm font-semibold mr-1', activeTheme.textPrimary, hasWallpaper ? 'portal-wallpaper-text-shadow' : '']">
+          <div class="flex flex-wrap items-center gap-3">
+            <h2 :class="['text-base font-semibold tracking-tight', activeTheme.textPrimary, hasWallpaper ? 'portal-wallpaper-text-shadow' : '']">
               {{ L('家庭服务', 'Home Services') }}
             </h2>
-            <div role="group" :aria-label="L('服务分组筛选', 'Filter service groups')" class="flex flex-wrap gap-1.5">
+            <div
+              role="group"
+              :aria-label="L('服务分组筛选', 'Filter service groups')"
+              :class="['flex flex-wrap gap-1 rounded-xl p-0.5', hasWallpaper ? `${activeTheme.segmentedBg} border` : '']"
+            >
               <button
                 v-for="g in serviceGroups"
                 :key="g"
@@ -898,24 +870,64 @@ const showBookmarkSection = computed(
                 :aria-pressed="activeServiceGroup === g"
                 @click="setActiveServiceGroup(g)"
                 :class="[
-                  'rounded-xl px-3 py-1 text-xs font-medium transition border',
-                  activeServiceGroup === g ? activeTheme.pillActive : activeTheme.pillIdle
+                  'rounded-lg px-2.5 py-1 text-[13px] font-medium transition-[background-color,color] duration-150 cursor-pointer',
+                  activeServiceGroup === g
+                    ? activeTheme.segmentedActive
+                    : `${activeTheme.textSecondary} hover:bg-white/[0.08]`
                 ]"
               >
                 {{ g === ALL_GROUP ? L('全部', 'All') : displayGroupName(g) }}
               </button>
             </div>
           </div>
+
+          <!-- 服务专属工具：访问线路模式切换 + 刷新服务状态 -->
+          <div class="flex items-center gap-2 shrink-0">
+            <div
+              role="group"
+              :aria-label="L('访问线路模式', 'Network route mode')"
+              :class="['inline-flex items-center rounded-xl border p-0.5 text-[13px]', activeTheme.segmentedBg]"
+            >
+              <button
+                v-for="opt in [
+                  { key: 'auto', label: L('自动', 'Auto') },
+                  { key: 'lan', label: L('内网', 'LAN') },
+                  { key: 'wan', label: L('外网', 'WAN') }
+                ]"
+                :key="opt.key"
+                type="button"
+                :aria-pressed="networkMode === opt.key"
+                @click="setNetworkMode(opt.key as any)"
+                :class="[
+                  'rounded-[9px] px-2.5 py-1 font-medium transition-[background-color,color] duration-150 cursor-pointer',
+                  networkMode === opt.key ? activeTheme.segmentedActive : activeTheme.textSecondary
+                ]"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              @click="loadAll"
+              :class="['inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[13px] font-medium transition-[background-color,border-color,color] duration-150 cursor-pointer', activeTheme.subtleBtn]"
+              :aria-label="L('刷新服务状态', 'Refresh services')"
+              :title="L('刷新服务状态', 'Refresh services')"
+            >
+              <RefreshCw :class="['h-3.5 w-3.5', loading ? 'animate-spin' : '']" aria-hidden="true" />
+              <span class="hidden sm:inline">{{ L('刷新', 'Refresh') }}</span>
+            </button>
+          </div>
         </div>
 
         <div
           v-if="!loading && filteredServices.length === 0"
-          :class="['rounded-2xl border border-dashed p-6 text-center text-xs', activeTheme.divider, activeTheme.textSecondary]"
+          :class="['rounded-2xl border border-dashed p-8 text-center text-[13px]', activeTheme.divider, activeTheme.textSecondary]"
         >
           {{ L('没有匹配当前筛选条件的服务卡片', 'No services match the current filter') }}
         </div>
 
-        <div v-else :class="['grid gap-4 transition-all', gridClass]">
+        <div v-else :class="['grid gap-3.5 sm:gap-4', gridClass]">
           <ServiceCard
             v-for="svc in filteredServices"
             :key="svc.id"
@@ -930,14 +942,18 @@ const showBookmarkSection = computed(
         </div>
       </section>
 
-      <!-- 个人网址导航区块（未登录也直接可用） -->
+      <!-- 个人网址导航区块 -->
       <section v-if="showBookmarkSection" :aria-label="L('常用网址导航', 'Bookmarks')" class="space-y-4">
         <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div class="flex flex-wrap items-center gap-2">
-            <h2 :class="['text-sm font-semibold mr-1', activeTheme.textPrimary, hasWallpaper ? 'portal-wallpaper-text-shadow' : '']">
+          <div class="flex flex-wrap items-center gap-3">
+            <h2 :class="['text-base font-semibold tracking-tight', activeTheme.textPrimary, hasWallpaper ? 'portal-wallpaper-text-shadow' : '']">
               {{ L('网址导航', 'Bookmarks') }}
             </h2>
-            <div role="group" :aria-label="L('网址分组筛选', 'Filter bookmark groups')" class="flex flex-wrap gap-1.5">
+            <div
+              role="group"
+              :aria-label="L('网址分组筛选', 'Filter bookmark groups')"
+              :class="['flex flex-wrap gap-1 rounded-xl p-0.5', hasWallpaper ? `${activeTheme.segmentedBg} border` : '']"
+            >
               <button
                 v-for="g in bookmarkGroups"
                 :key="g"
@@ -945,8 +961,10 @@ const showBookmarkSection = computed(
                 :aria-pressed="activeBookmarkGroup === g"
                 @click="setActiveBookmarkGroup(g)"
                 :class="[
-                  'rounded-xl px-3 py-1 text-xs font-medium transition border',
-                  activeBookmarkGroup === g ? activeTheme.pillActive : activeTheme.pillIdle
+                  'rounded-lg px-2.5 py-1 text-[13px] font-medium transition-[background-color,color] duration-150 cursor-pointer',
+                  activeBookmarkGroup === g
+                    ? activeTheme.segmentedActive
+                    : `${activeTheme.textSecondary} hover:bg-white/[0.08]`
                 ]"
               >
                 {{ g === ALL_GROUP ? L('全部', 'All') : displayBookmarkGroup(g) }}
@@ -955,35 +973,25 @@ const showBookmarkSection = computed(
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
-            <!-- 当不存在家庭服务时，在此处提供快捷页面筛选输入框 -->
-            <div v-if="services.length === 0" class="relative w-full sm:w-52">
-              <label for="portal-bookmark-filter" class="visually-hidden">{{ L('筛选网址名称或链接', 'Filter bookmarks') }}</label>
-              <Search :class="['pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5', activeTheme.textMuted]" aria-hidden="true" />
-              <input
-                id="portal-bookmark-filter"
-                v-model="keyword"
-                type="search"
-                enterkeyhint="search"
-                :class="['w-full rounded-xl border pl-8 pr-3 py-1.5 text-xs focus:outline-none', activeTheme.inputCls]"
-                :placeholder="L('筛选网址...', 'Filter bookmarks...')"
-              />
-            </div>
-
-            <!-- 存储同步微标 -->
+            <!-- 轻量同步状态文本 -->
             <span
-              :class="['inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px]', activeTheme.subtleBtn]"
+              :class="[
+                'inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs',
+                hasWallpaper ? `${activeTheme.segmentedBg} border` : '',
+                activeTheme.textSecondary
+              ]"
               :title="auth.authenticated ? L('已启用账号云同步，并自动保存本地备份', 'Cloud sync enabled with local backup') : L('当前保存在本地浏览器，登录后可云同步到其他设备', 'Saved locally in browser; sign in to sync across devices')"
             >
-              <Cloud v-if="auth.authenticated" class="h-3 w-3 text-emerald-400" aria-hidden="true" />
-              <HardDrive v-else class="h-3 w-3 text-sky-400" aria-hidden="true" />
+              <Cloud v-if="auth.authenticated" class="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+              <HardDrive v-else class="h-3.5 w-3.5 opacity-75" aria-hidden="true" />
               <span>
                 {{
                   !auth.authenticated
                     ? L('本地保存', 'Local')
                     : cloudSyncState === 'syncing'
-                    ? L('同步中...', 'Syncing...')
+                    ? L('同步中', 'Syncing')
                     : cloudSyncState === 'error'
-                    ? L('本地保存(同步异常)', 'Local (Sync error)')
+                    ? L('同步异常', 'Sync error')
                     : L('已云同步', 'Synced')
                 }}
               </span>
@@ -991,24 +999,24 @@ const showBookmarkSection = computed(
 
             <button
               type="button"
-              @click="openAddBookmark"
-              class="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-400 transition shadow-sm"
-            >
-              <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{{ L('添加网址', 'Add Bookmark') }}</span>
-            </button>
-
-            <button
-              type="button"
               :aria-pressed="manageBookmarks"
               @click="manageBookmarks = !manageBookmarks"
               :class="[
-                'inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition',
+                'inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[13px] font-medium transition-[background-color,border-color,color] duration-150 cursor-pointer',
                 manageBookmarks ? activeTheme.pillActive : activeTheme.subtleBtn
               ]"
             >
               <SlidersHorizontal class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{{ manageBookmarks ? L('完成管理', 'Done') : L('管理', 'Manage') }}</span>
+              <span>{{ manageBookmarks ? L('完成', 'Done') : L('管理', 'Manage') }}</span>
+            </button>
+
+            <button
+              type="button"
+              @click="openAddBookmark"
+              :class="['inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[13px] transition-[background-color,color] duration-150 cursor-pointer', activeTheme.accentBtn]"
+            >
+              <Plus class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{{ L('添加网址', 'Add Bookmark') }}</span>
             </button>
           </div>
         </div>
@@ -1016,16 +1024,16 @@ const showBookmarkSection = computed(
         <!-- 管理模式工具条 -->
         <div
           v-if="manageBookmarks"
-          :class="['flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 text-xs', activeTheme.cardBg]"
+          :class="['flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 text-[13px]', activeTheme.cardBg]"
         >
           <span :class="activeTheme.textSecondary">
-            {{ L('已开启管理模式：可直接点击卡片右上角按钮调整顺序、编辑或删除网址', 'Manage mode enabled: reorder, edit, or delete bookmarks using card buttons') }}
+            {{ L('管理模式已开启：可调整卡片排序、编辑或移除网址', 'Manage mode: reorder, edit, or delete bookmarks') }}
           </span>
           <div class="flex flex-wrap items-center gap-2">
             <button
               type="button"
               @click="handleExportNav"
-              :class="['inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs transition', activeTheme.subtleBtn]"
+              :class="['inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-[background-color,color] duration-150 cursor-pointer', activeTheme.subtleBtn]"
             >
               <Download class="h-3.5 w-3.5" aria-hidden="true" />
               <span>{{ L('导出配置', 'Export') }}</span>
@@ -1033,7 +1041,7 @@ const showBookmarkSection = computed(
             <button
               type="button"
               @click="triggerImportNav"
-              :class="['inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs transition', activeTheme.subtleBtn]"
+              :class="['inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-[background-color,color] duration-150 cursor-pointer', activeTheme.subtleBtn]"
             >
               <Upload class="h-3.5 w-3.5" aria-hidden="true" />
               <span>{{ L('导入配置', 'Import') }}</span>
@@ -1048,7 +1056,7 @@ const showBookmarkSection = computed(
             <button
               type="button"
               @click="resetDefaultBookmarks"
-              :class="['inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs transition', activeTheme.subtleBtn]"
+              :class="['inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-[background-color,color] duration-150 cursor-pointer', activeTheme.subtleBtn]"
             >
               <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
               <span>{{ L('恢复默认推荐', 'Restore Defaults') }}</span>
@@ -1059,7 +1067,7 @@ const showBookmarkSection = computed(
         <!-- 网址空状态 -->
         <div
           v-if="filteredBookmarks.length === 0"
-          :class="['rounded-3xl border border-dashed p-10 text-center space-y-3', activeTheme.cardBg]"
+          :class="['rounded-2xl border border-dashed p-10 text-center space-y-3', activeTheme.cardBg]"
         >
           <p :class="['text-sm', activeTheme.textSecondary]">
             {{ navState.bookmarks.length === 0 ? L('暂无常用导航网址', 'No bookmarks yet') : L('当前筛选条件下没有匹配的网址', 'No bookmarks match the current filter') }}
@@ -1068,7 +1076,7 @@ const showBookmarkSection = computed(
             <button
               type="button"
               @click="openAddBookmark"
-              class="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-400 transition"
+              :class="['inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[13px] transition-[background-color,color] duration-150 cursor-pointer', activeTheme.accentBtn]"
             >
               <Plus class="h-3.5 w-3.5" aria-hidden="true" />
               <span>{{ L('添加第一个网址', 'Add First Bookmark') }}</span>
@@ -1077,7 +1085,7 @@ const showBookmarkSection = computed(
               v-if="navState.bookmarks.length === 0"
               type="button"
               @click="resetDefaultBookmarks"
-              :class="['inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition', activeTheme.subtleBtn]"
+              :class="['inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-[13px] font-medium transition-[background-color,color] duration-150 cursor-pointer', activeTheme.subtleBtn]"
             >
               <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
               <span>{{ L('加载默认推荐网址', 'Load Recommended Links') }}</span>
@@ -1086,7 +1094,7 @@ const showBookmarkSection = computed(
         </div>
 
         <!-- 网址网格 -->
-        <div v-else :class="['grid gap-4 transition-all', gridClass]">
+        <div v-else :class="['grid gap-3.5 sm:gap-4', gridClass]">
           <BookmarkCard
             v-for="(bm, index) in filteredBookmarks"
             :key="bm.id"
@@ -1104,26 +1112,57 @@ const showBookmarkSection = computed(
           />
         </div>
       </section>
-
-      <!-- 未登录态温和提示 -->
-      <p
-        v-if="!auth.authenticated && !loading && services.length === 0"
-        :class="['pt-2 text-center text-xs', activeTheme.textMuted, hasWallpaper ? 'portal-wallpaper-text-shadow' : '']"
-      >
-        {{ L('当前为访客导航模式（数据保存在本机浏览器）；', 'Guest mode (saved locally in this browser); ') }}<RouterLink to="/login" class="text-sky-400 hover:underline">{{ L('登录账号', 'sign in') }}</RouterLink>{{ L(' 后可查看家庭内部服务并自动云同步个人导航。', ' to view private home services and sync your bookmarks.') }}
-      </p>
     </main>
+
+    <!-- 固定底部状态与模式栏（含网络状态、统计与访客/登录提示） -->
+    <footer
+      class="portal-bottom-bar pointer-events-none"
+      :aria-label="L('连接状态与模式提示', 'Connection status and portal mode')"
+    >
+      <div class="mx-auto flex max-w-7xl justify-center">
+        <p
+          :class="[
+            'pointer-events-auto inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-full border px-3.5 py-1.5 text-center text-xs backdrop-blur-md transition-colors duration-200',
+            activeTheme.cardBg,
+            activeTheme.textSecondary,
+            hasWallpaper ? 'portal-wallpaper-text-shadow' : ''
+          ]"
+        >
+          <span
+            class="inline-flex items-center gap-1.5 font-medium"
+            :title="clientIP ? `${detectedIsLAN ? L('局域网', 'LAN') : L('公网', 'WAN')} · ${clientIP}` : undefined"
+          >
+            <span
+              :class="['h-1.5 w-1.5 rounded-full shrink-0', detectedIsLAN ? 'bg-emerald-400' : 'bg-sky-400']"
+              aria-hidden="true"
+            />
+            <span>{{ detectedIsLAN ? L('局域网', 'LAN') : L('公网', 'WAN') }}</span>
+            <span v-if="services.length > 0" class="tabular-nums opacity-85">· {{ onlineCount }}/{{ services.length }} {{ L('在线', 'Online') }}</span>
+            <span class="tabular-nums opacity-85">· {{ navState.bookmarks.length }} {{ L('书签', 'Bookmarks') }}</span>
+          </span>
+
+          <span aria-hidden="true" class="hidden sm:inline opacity-35">|</span>
+
+          <span v-if="!auth.authenticated" :class="activeTheme.textMuted">
+            {{ L('当前为访客导航模式（数据保存在本机浏览器），', 'Guest mode (saved locally in this browser); ') }}<RouterLink to="/login" :class="['font-medium hover:underline', activeTheme.accentText]">{{ L('登录账号', 'sign in') }}</RouterLink>{{ L(' 后可查看家庭内部服务并自动云同步个人导航。', ' to view private home services and sync your bookmarks.') }}
+          </span>
+          <span v-else :class="activeTheme.textMuted">
+            {{ L(`已登录 ${auth.user?.display_name || auth.user?.username || ''} · ${cloudSyncStateLabel}`, `Signed in as ${auth.user?.display_name || auth.user?.username || ''} · ${cloudSyncStateLabel}`) }}
+          </span>
+        </p>
+      </div>
+    </footer>
 
     <!-- 右下角必应每日壁纸信息浮标 -->
     <div
       v-if="navState.wallpaper.mode === 'bing' && bingItems.length > 0"
-      :class="['fixed bottom-4 right-4 z-20 flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] backdrop-blur-md shadow-lg', activeTheme.panelBg]"
+      :class="['fixed bottom-16 sm:bottom-14 right-4 z-20 flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-xs backdrop-blur-xl shadow-lg', activeTheme.panelBg]"
     >
       <button
         type="button"
         @click="stepBingWallpaper(-1)"
         :disabled="navState.wallpaper.bingIdx <= 0"
-        class="rounded-full p-0.5 hover:bg-white/10 disabled:opacity-35 transition"
+        class="rounded-full p-1 hover:bg-white/10 disabled:opacity-35 transition-colors duration-150 cursor-pointer"
         :aria-label="L('上一张必应壁纸', 'Previous Bing wallpaper')"
         :title="L('后一天', 'Newer')"
       >
@@ -1131,8 +1170,8 @@ const showBookmarkSection = computed(
       </button>
       <button
         type="button"
-        @click="wallpaperModalOpen = true"
-        class="max-w-44 truncate font-medium hover:text-sky-400 transition"
+        @click="openAppearance('wallpaper')"
+        :class="['max-w-44 truncate px-1 font-medium transition-colors duration-150 cursor-pointer', `hover:${activeTheme.accentText}`]"
         :title="currentBingItem?.copyright || currentBingItem?.title"
       >
         {{ currentBingItem?.title || L('必应每日一图', 'Bing Daily') }}
@@ -1141,7 +1180,7 @@ const showBookmarkSection = computed(
         type="button"
         @click="stepBingWallpaper(1)"
         :disabled="navState.wallpaper.bingIdx >= bingItems.length - 1"
-        class="rounded-full p-0.5 hover:bg-white/10 disabled:opacity-35 transition"
+        class="rounded-full p-1 hover:bg-white/10 disabled:opacity-35 transition-colors duration-150 cursor-pointer"
         :aria-label="L('下一张必应壁纸', 'Next Bing wallpaper')"
         :title="L('前一天', 'Older')"
       >
@@ -1158,12 +1197,24 @@ const showBookmarkSection = computed(
       @save="handleSaveBookmark"
     />
 
-    <!-- 壁纸设置弹窗 -->
-    <WallpaperModal
-      :open="wallpaperModalOpen"
+    <!-- 统一外观与壁纸设置弹窗 -->
+    <AppearanceModal
+      :open="appearanceModalOpen"
+      :initial-tab="appearanceInitialTab"
+      :prefs="prefs"
+      :show-clock="navState.showClock"
+      :translate-provider="navState.translateProvider"
+      :density-hint="densityHint"
       :wallpaper="navState.wallpaper"
       :local-blob-url="localBlobUrl"
-      @close="wallpaperModalOpen = false"
+      @close="appearanceModalOpen = false"
+      @update:theme="setTheme"
+      @update:view-mode="setViewMode"
+      @update:columns="setColumns"
+      @update:enable-live-iframe="prefs.enableLiveIframe = $event"
+      @update:surface-opacity="prefs.surfaceOpacity = $event"
+      @update:show-clock="navState.showClock = $event"
+      @update:translate-provider="navState.translateProvider = $event"
       @update:wallpaper="updateWallpaper"
       @upload-local="handleUploadLocalWallpaper"
       @clear-local="handleClearLocalWallpaper"

@@ -66,8 +66,11 @@ onBeforeUnmount(() => {
     @cancel="handleCancel"
     @close="handleClose"
   >
-    <div class="w-full overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-6 text-slate-100 shadow-2xl">
-      <div class="flex items-start gap-3">
+    <div
+      class="w-full overflow-hidden rounded-2xl border p-6 shadow-[0_24px_70px_-15px_rgba(0,0,0,0.65)]"
+      style="background-color: var(--hl-dialog-bg); border-color: var(--hl-dialog-border); color: var(--hl-text);"
+    >
+      <div class="flex items-start gap-3.5">
         <div
           :class="[
             'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border',
@@ -79,8 +82,8 @@ onBeforeUnmount(() => {
           <AlertTriangle class="h-5 w-5" aria-hidden="true" />
         </div>
         <div class="min-w-0 flex-1">
-          <h1 id="mwg-confirm-title" class="text-base font-semibold text-white">{{ confirmState.title }}</h1>
-          <p class="mt-2 text-xs leading-relaxed text-slate-300">{{ confirmState.message }}</p>
+          <h1 id="mwg-confirm-title" class="text-base font-semibold tracking-tight" style="color: var(--hl-text);">{{ confirmState.title }}</h1>
+          <p class="mt-2 text-[13px] leading-relaxed" style="color: var(--hl-text-secondary);">{{ confirmState.message }}</p>
         </div>
       </div>
 
@@ -89,7 +92,7 @@ onBeforeUnmount(() => {
           type="submit"
           value="cancel"
           autofocus
-          class="rounded-xl border border-slate-700 bg-slate-800/60 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 transition"
+          class="hl-btn hl-btn-secondary"
         >
           {{ confirmState.cancelText }}
         </button>
@@ -97,8 +100,8 @@ onBeforeUnmount(() => {
           type="submit"
           value="confirm"
           :class="[
-            'rounded-xl px-4 py-2 text-xs font-medium text-white transition',
-            confirmState.danger ? 'bg-rose-600 hover:bg-rose-500' : 'bg-sky-500 hover:bg-sky-400'
+            'hl-btn font-semibold',
+            confirmState.danger ? 'bg-rose-600 text-white hover:bg-rose-500 border border-rose-500/40' : 'hl-btn-primary'
           ]"
         >
           {{ confirmState.confirmText }}

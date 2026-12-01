@@ -99,6 +99,23 @@ function serviceWanDisplay(s: ServiceModel): string {
   return base
 }
 
+function routingSummary(s: ServiceModel): string {
+  const parts = [s.protocol === 'l4' ? `L4 ${s.l4_proto.toUpperCase()}` : (s.force_https ? 'L7 HTTPS' : 'L7 HTTP')]
+  if (s.protocol === 'l7' && s.listen_port > 0 && s.listen_port !== s.wan_port) {
+    parts.push(`WAN:${s.wan_port}→:${s.listen_port}`)
+  }
+  if (s.protocol === 'l7' && s.path_routes && s.path_routes.length > 0) {
+    parts.push(`+${s.path_routes.length} ${L('路径', 'paths')}`)
+  }
+  if (s.extra_ports && s.extra_ports.length > 0) {
+    parts.push(`+${s.extra_ports.length} ${L('端口', 'ports')}`)
+  }
+  if (s.l4_direct_forward && (s.protocol === 'l4' || (s.extra_ports && s.extra_ports.length > 0))) {
+    parts.push(L('直通上游', 'Direct DNAT'))
+  }
+  return parts.join(' · ')
+}
+
 function extraPortsTooltip(s: ServiceModel): string {
   return (s.extra_ports || [])
     .map((ep) => `${ep.wan_port}/${ep.proto}${ep.label ? ` (${ep.label})` : ''}`)
@@ -116,125 +133,99 @@ onMounted(loadAll)
 
 <template>
   <div class="space-y-6">
-    <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex flex-wrap items-center justify-between gap-4">
       <div>
-        <h1 class="text-xl font-bold text-white">{{ L('应用与一键联动编排', 'Services & One-Click Orchestration') }}</h1>
-        <p class="mt-1 text-xs text-slate-400">{{ L('新增/编辑服务即可自动串联证书、Nginx 反代与 OPNsense 端口转发，失败自动逆序回滚', 'Create or edit a service to automate SSL certs, Nginx reverse proxy, and OPNsense port forwarding with rollback') }}</p>
+        <h1 class="text-xl font-bold tracking-tight text-zinc-100">{{ L('应用与一键联动编排', 'Services & One-Click Orchestration') }}</h1>
+        <p class="mt-1 text-[13px] text-zinc-400">
+          {{ L('新增/编辑服务即可自动串联证书、Nginx 反代与 OPNsense 端口转发，失败自动逆序回滚', 'Create or edit a service to automate SSL certs, Nginx reverse proxy, and OPNsense port forwarding with rollback') }}
+        </p>
       </div>
-      <button type="button" @click="openCreate" class="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-4 py-2 text-sm font-medium text-white hover:bg-sky-400">
+      <button type="button" @click="openCreate" class="hl-btn hl-btn-primary">
         <Plus class="h-4 w-4" aria-hidden="true" />
         <span>{{ L('新增服务', 'Add Service') }}</span>
       </button>
     </div>
 
-    <div v-if="msg" role="status" class="rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-200">{{ msg }}</div>
+    <div v-if="msg" role="status" class="rounded-xl border border-sky-400/30 bg-sky-400/10 px-4 py-3 text-[13px] text-sky-200">{{ msg }}</div>
 
-    <div tabindex="0" role="region" :aria-label="L('应用与编排列表', 'Services list')" class="mwg-table-wrap rounded-2xl border border-slate-800 bg-slate-900/70">
-      <table class="w-full text-left text-xs">
-        <thead class="border-b border-slate-800 text-slate-400 whitespace-nowrap">
+    <div tabindex="0" role="region" :aria-label="L('应用与编排列表', 'Services list')" class="hl-card mwg-table-wrap overflow-hidden">
+      <table class="hl-table w-full text-left">
+        <thead class="whitespace-nowrap">
           <tr>
-            <th scope="col" class="px-4 py-3 font-medium">{{ L('应用名称', 'Service') }}</th>
-            <th scope="col" class="px-4 py-3 font-medium">{{ L('可见性', 'Visibility') }}</th>
-            <th scope="col" class="px-4 py-3 font-medium">{{ L('外网入口 / 联动', 'WAN Entry / Routing') }}</th>
-            <th scope="col" class="px-4 py-3 font-medium">{{ L('反代上游', 'Upstream') }}</th>
-            <th scope="col" class="px-4 py-3 font-medium">{{ L('状态', 'Status') }}</th>
-            <th scope="col" class="px-4 py-3 font-medium">{{ L('健康状态', 'Health') }}</th>
-            <th scope="col" class="px-4 py-3 font-medium text-right">{{ L('操作', 'Actions') }}</th>
+            <th scope="col">{{ L('应用名称', 'Service') }}</th>
+            <th scope="col">{{ L('可见性', 'Visibility') }}</th>
+            <th scope="col">{{ L('外网入口 / 联动', 'WAN Entry / Routing') }}</th>
+            <th scope="col">{{ L('反代上游', 'Upstream') }}</th>
+            <th scope="col">{{ L('状态', 'Status') }}</th>
+            <th scope="col">{{ L('健康状态', 'Health') }}</th>
+            <th scope="col" class="text-right">{{ L('操作', 'Actions') }}</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-slate-800/80">
+        <tbody class="divide-y divide-white/[0.06]">
           <tr v-if="!loading && services.length === 0">
-            <td colspan="7" class="px-4 py-10 text-center text-slate-500">{{ L('尚未添加任何应用服务，点击右上角「新增服务」开始配置。', 'No services configured yet. Click "Add Service" to get started.') }}</td>
+            <td colspan="7" class="py-12 text-center text-[13px] text-zinc-500">
+              {{ L('尚未添加任何应用服务，点击右上角「新增服务」开始配置。', 'No services configured yet. Click "Add Service" to get started.') }}
+            </td>
           </tr>
-          <tr v-for="s in services" :key="s.id" class="hover:bg-slate-800/40">
-            <td class="px-4 py-3">
-              <div class="font-semibold text-slate-100">{{ s.name }}</div>
-              <div class="text-[11px] text-slate-400">
-                {{ displayGroupName(s.group_name) }} · {{ s.lan_url || s.external_url || L('未填访问地址', 'No URL set') }}
+          <tr v-for="s in services" :key="s.id">
+            <td>
+              <div class="font-semibold text-zinc-100">{{ s.name }}</div>
+              <div class="mt-0.5 text-xs text-zinc-400">
+                {{ displayGroupName(s.group_name) }} · <span class="font-mono">{{ s.lan_url || s.external_url || L('未填访问地址', 'No URL set') }}</span>
               </div>
-              <div v-if="s.last_error" class="mt-1 flex items-center gap-1 text-[11px] text-rose-300">
-                <AlertTriangle class="h-3 w-3 shrink-0" />
+              <div v-if="s.last_error" class="mt-1 flex items-center gap-1 text-xs text-rose-300">
+                <AlertTriangle class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span class="truncate max-w-xs" :title="s.last_error">{{ s.last_error }}</span>
               </div>
             </td>
-            <td class="px-4 py-3 whitespace-nowrap text-slate-300">
+            <td class="whitespace-nowrap text-zinc-300">
               {{ s.visibility === 'public' ? L('公开', 'Public') : s.visibility === 'admin' ? L('仅管理员', 'Admin Only') : L('家庭成员', 'Member') }}
             </td>
-            <td class="px-4 py-3 whitespace-nowrap">
+            <td class="whitespace-nowrap">
               <div v-if="s.expose_wan" class="space-y-0.5">
-                <div class="flex items-center gap-1.5">
-                  <span class="rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] text-sky-300 uppercase">
-                    {{ s.protocol === 'l4' ? `L4 ${s.l4_proto}` : (s.force_https ? 'L7 HTTPS' : 'L7 HTTP') }}
-                  </span>
-                  <span
-                    v-if="s.protocol === 'l7' && s.listen_port > 0 && s.listen_port !== s.wan_port"
-                    class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-mono text-amber-300"
-                    :title="L(`路由器 WAN :${s.wan_port} 映射至本机 Nginx :${s.listen_port}`, `Router WAN :${s.wan_port} mapped to local Nginx :${s.listen_port}`)"
-                  >
-                    WAN :{{ s.wan_port }} → :{{ s.listen_port }}
-                  </span>
-                  <span
-                    v-if="s.protocol === 'l7' && s.path_routes && s.path_routes.length > 0"
-                    class="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] text-violet-300"
-                    :title="pathRoutesTooltip(s)"
-                  >
-                    +{{ s.path_routes.length }} {{ L('路径', 'paths') }}
-                  </span>
-                  <span
-                    v-if="s.extra_ports && s.extra_ports.length > 0"
-                    class="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] text-indigo-300"
-                    :title="extraPortsTooltip(s)"
-                  >
-                    +{{ s.extra_ports.length }} {{ L('端口', 'ports') }}
-                  </span>
-                  <span
-                    v-if="s.l4_direct_forward && (s.protocol === 'l4' || (s.extra_ports && s.extra_ports.length > 0))"
-                    class="rounded bg-teal-500/15 px-1.5 py-0.5 text-[10px] text-teal-300"
-                    :title="L('L4 端口由路由器直接 DNAT 至上游内网 IP，跳过 Nginx Stream', 'L4 ports forwarded directly via router DNAT, bypassing Nginx Stream')"
-                  >
-                    {{ L('直通上游', 'Direct DNAT') }}
-                  </span>
+                <div class="text-xs font-medium text-sky-300" :title="[pathRoutesTooltip(s), extraPortsTooltip(s)].filter(Boolean).join(' | ') || undefined">
+                  {{ routingSummary(s) }}
                 </div>
-                <div class="font-mono text-[11px] text-slate-300 max-w-[240px] truncate" :title="serviceWanDisplay(s)">
+                <div class="font-mono text-xs text-zinc-300 max-w-[240px] truncate" :title="serviceWanDisplay(s)">
                   {{ serviceWanDisplay(s) }}
                 </div>
               </div>
               <div v-else-if="s.external_url" class="space-y-0.5">
-                <span class="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[11px] text-indigo-300">{{ L('外部直链', 'External URL') }}</span>
-                <div class="font-mono text-[11px] text-slate-300 max-w-[200px] truncate" :title="s.external_url">{{ s.external_url }}</div>
+                <div class="text-xs font-medium text-indigo-300">{{ L('外部直链', 'External URL') }}</div>
+                <div class="font-mono text-xs text-zinc-300 max-w-[200px] truncate" :title="s.external_url">{{ s.external_url }}</div>
               </div>
-              <span v-else class="text-slate-500">{{ L('未暴露外网', 'LAN Only') }}</span>
+              <span v-else class="text-zinc-500">{{ L('未暴露外网', 'LAN Only') }}</span>
             </td>
-            <td class="px-4 py-3 whitespace-nowrap font-mono text-slate-300">
+            <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-300">
               {{ s.expose_wan && s.upstream_host ? `${s.upstream_host}:${s.upstream_port}` : '-' }}
             </td>
-            <td class="px-4 py-3 whitespace-nowrap">
+            <td class="whitespace-nowrap">
               <span
                 v-if="!s.expose_wan && s.external_url"
-                class="inline-flex items-center whitespace-nowrap rounded-full border border-sky-500/30 bg-sky-500/15 px-2.5 py-0.5 text-xs font-medium text-sky-300"
+                class="inline-flex items-center whitespace-nowrap rounded-full border border-sky-400/25 bg-sky-400/10 px-2.5 py-0.5 text-xs font-medium text-sky-300"
               >
                 {{ L('外链直达', 'Direct Link') }}
               </span>
               <StatusBadge v-else :status="s.status" />
             </td>
-            <td class="px-4 py-3 whitespace-nowrap">
-              <div class="flex items-center gap-1.5">
+            <td class="whitespace-nowrap">
+              <div class="flex items-center gap-2">
                 <StatusBadge :status="s.health_status" />
-                <span v-if="s.health_status === 'online'" class="text-slate-400">{{ s.health_latency_ms }}ms</span>
+                <span v-if="s.health_status === 'online'" class="font-mono text-xs tabular-nums text-zinc-400">{{ s.health_latency_ms }}ms</span>
               </div>
             </td>
-            <td class="px-4 py-3 whitespace-nowrap">
-              <div class="flex items-center justify-end gap-1.5">
-                <button type="button" @click="handleProbe(s)" class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-emerald-300" :aria-label="L(`立即探测 ${s.name}`, `Probe ${s.name}`)" :title="L('立即健康探测', 'Run health check')">
+            <td class="whitespace-nowrap text-right">
+              <div class="inline-flex items-center justify-end gap-1">
+                <button type="button" @click="handleProbe(s)" class="rounded-lg p-1.5 text-zinc-400 hover:bg-white/[0.06] hover:text-emerald-300 transition-colors duration-150 cursor-pointer" :aria-label="L(`立即探测 ${s.name}`, `Probe ${s.name}`)" :title="L('立即健康探测', 'Run health check')">
                   <Activity class="h-4 w-4" aria-hidden="true" />
                 </button>
-                <button type="button" @click="openEdit(s)" class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-sky-300" :aria-label="L(`编辑 ${s.name}`, `Edit ${s.name}`)" :title="L('编辑与编排', 'Edit & Orchestrate')">
+                <button type="button" @click="openEdit(s)" class="rounded-lg p-1.5 text-zinc-400 hover:bg-white/[0.06] hover:text-sky-300 transition-colors duration-150 cursor-pointer" :aria-label="L(`编辑 ${s.name}`, `Edit ${s.name}`)" :title="L('编辑与编排', 'Edit & Orchestrate')">
                   <Pencil class="h-4 w-4" aria-hidden="true" />
                 </button>
-                <button v-if="s.expose_wan" type="button" @click="handleDisableWAN(s)" class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-amber-300" :aria-label="L(`停用 ${s.name} 外网`, `Disable WAN for ${s.name}`)" :title="L('停用外网访问', 'Disable WAN access')">
+                <button v-if="s.expose_wan" type="button" @click="handleDisableWAN(s)" class="rounded-lg p-1.5 text-zinc-400 hover:bg-white/[0.06] hover:text-amber-300 transition-colors duration-150 cursor-pointer" :aria-label="L(`停用 ${s.name} 外网`, `Disable WAN for ${s.name}`)" :title="L('停用外网访问', 'Disable WAN access')">
                   <PowerOff class="h-4 w-4" aria-hidden="true" />
                 </button>
-                <button type="button" @click="handleDelete(s)" class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-300" :aria-label="L(`删除 ${s.name}`, `Delete ${s.name}`)" :title="L('删除服务', 'Delete service')">
+                <button type="button" @click="handleDelete(s)" class="rounded-lg p-1.5 text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300 transition-colors duration-150 cursor-pointer" :aria-label="L(`删除 ${s.name}`, `Delete ${s.name}`)" :title="L('删除服务', 'Delete service')">
                   <Trash2 class="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>

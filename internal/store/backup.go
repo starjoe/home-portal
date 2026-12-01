@@ -1098,11 +1098,11 @@ func getSettingsTx(ctx context.Context, tx *sql.Tx) (*models.SystemSettings, err
 	err := tx.QueryRowContext(ctx, `
 SELECT site_title, ddns_domain, default_wan_https_port, host_lan_ip,
        lan_probe_enabled, admin_lan_only, admin_allow_cidrs, admin_deny_status,
-       acme_email, acme_ca, default_dns_credential_id
+       acme_email, acme_ca, default_dns_credential_id, default_portal_nav_json
 FROM system_settings WHERE id = 1`).Scan(
 		&cfg.SiteTitle, &cfg.DDNSDomain, &cfg.DefaultWANHTTPSPort, &cfg.HostLANIP,
 		&lanProbe, &adminLANOnly, &cfg.AdminAllowCIDRs, &cfg.AdminDenyStatus,
-		&cfg.ACMEEmail, &cfg.ACMECA, &cfg.DefaultDNSCredentialID,
+		&cfg.ACMEEmail, &cfg.ACMECA, &cfg.DefaultDNSCredentialID, &cfg.DefaultPortalNavJSON,
 	)
 	if err != nil {
 		return nil, err
@@ -1127,6 +1127,20 @@ func saveSettingsTx(ctx context.Context, tx *sql.Tx, cfg *models.SystemSettings)
 	if wanPort <= 0 {
 		wanPort = 8443
 	}
+	now := time.Now().UTC()
+	if strings.TrimSpace(cfg.DefaultPortalNavJSON) != "" {
+		_, err := tx.ExecContext(ctx, `
+UPDATE system_settings SET
+	site_title = ?, ddns_domain = ?, default_wan_https_port = ?, host_lan_ip = ?,
+	lan_probe_enabled = ?, admin_lan_only = ?, admin_allow_cidrs = ?, admin_deny_status = ?,
+	acme_email = ?, acme_ca = ?, default_dns_credential_id = ?, default_portal_nav_json = ?, updated_at = ?
+WHERE id = 1`,
+			cfg.SiteTitle, cfg.DDNSDomain, wanPort, cfg.HostLANIP,
+			boolToInt(cfg.LANProbeEnabled), boolToInt(cfg.AdminLANOnly), cfg.AdminAllowCIDRs, denyStatus,
+			cfg.ACMEEmail, cfg.ACMECA, cfg.DefaultDNSCredentialID, cfg.DefaultPortalNavJSON, now,
+		)
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `
 UPDATE system_settings SET
 	site_title = ?, ddns_domain = ?, default_wan_https_port = ?, host_lan_ip = ?,
@@ -1135,7 +1149,7 @@ UPDATE system_settings SET
 WHERE id = 1`,
 		cfg.SiteTitle, cfg.DDNSDomain, wanPort, cfg.HostLANIP,
 		boolToInt(cfg.LANProbeEnabled), boolToInt(cfg.AdminLANOnly), cfg.AdminAllowCIDRs, denyStatus,
-		cfg.ACMEEmail, cfg.ACMECA, cfg.DefaultDNSCredentialID, time.Now().UTC(),
+		cfg.ACMEEmail, cfg.ACMECA, cfg.DefaultDNSCredentialID, now,
 	)
 	return err
 }

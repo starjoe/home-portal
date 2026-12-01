@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"homelab-portal/internal/middleware"
+	"homelab-portal/internal/models"
 )
 
 const (
@@ -689,5 +690,74 @@ func (h *PortalHandler) SavePersonalPrefs(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"ok":         true,
 		"updated_at": updatedAt,
+	})
+}
+
+// GetDefaultPortalNav 获取管理员配置的全局默认门户导航、搜索引擎、壁纸与外观配置
+func (h *PortalHandler) GetDefaultPortalNav(c *gin.Context) {
+	raw, updatedAt, err := h.store.GetDefaultPortalNav(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !json.Valid([]byte(trimmed)) {
+		c.JSON(http.StatusOK, gin.H{
+			"has_data":   false,
+			"data":       nil,
+			"updated_at": nil,
+		})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"has_data":   true,
+		"data":       json.RawMessage(trimmed),
+		"updated_at": updatedAt,
+	})
+}
+
+// SaveDefaultPortalNav 保存管理员配置的全局默认门户导航配置
+func (h *PortalHandler) SaveDefaultPortalNav(c *gin.Context) {
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, maxPersonalPrefsBytes+1))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "读取请求体失败"})
+		return
+	}
+	if len(body) > maxPersonalPrefsBytes {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "默认导航配置体积超出 512KB 上限"})
+		return
+	}
+	trimmed := strings.TrimSpace(string(body))
+	if !strings.HasPrefix(trimmed, "{") || !json.Valid([]byte(trimmed)) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "配置内容必须是有效的 JSON 对象"})
+		return
+	}
+	ctx := c.Request.Context()
+	updatedAt, err := h.store.SaveDefaultPortalNav(ctx, trimmed)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if actor := middleware.CurrentUser(c); actor != nil {
+		h.store.RecordAudit(ctx, actor.ID, actor.Username, "portal.default_nav.update", "settings", "1", middleware.RealClientIP(c), models.AuditSuccess, map[string]any{"bytes": len(trimmed)})
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"ok":         true,
+		"updated_at": updatedAt,
+	})
+}
+
+// ResetDefaultPortalNav 清空管理员自定义默认门户导航，恢复为系统内置默认
+func (h *PortalHandler) ResetDefaultPortalNav(c *gin.Context) {
+	ctx := c.Request.Context()
+	if _, err := h.store.SaveDefaultPortalNav(ctx, ""); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if actor := middleware.CurrentUser(c); actor != nil {
+		h.store.RecordAudit(ctx, actor.ID, actor.Username, "portal.default_nav.reset", "settings", "1", middleware.RealClientIP(c), models.AuditSuccess, nil)
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"ok": true,
 	})
 }

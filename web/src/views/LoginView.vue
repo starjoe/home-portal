@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter, useRoute, RouterLink } from 'vue-router'
-import { Lock, ShieldCheck, ArrowLeft, Eye, EyeOff } from 'lucide-vue-next'
+import { ShieldCheck, ArrowLeft, Eye, EyeOff } from 'lucide-vue-next'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
+import BrandMark from '@/components/BrandMark.vue'
 import LanguageToggle from '@/components/LanguageToggle.vue'
 import { L, displaySiteTitle } from '@/i18n'
 
@@ -55,34 +56,46 @@ async function handleVerify2FA() {
 </script>
 
 <template>
-  <main class="min-h-screen flex items-center justify-center bg-slate-950 p-4">
-    <div class="w-full max-w-sm rounded-3xl border border-slate-800 bg-slate-900/80 p-7 shadow-2xl">
-      <div class="flex items-center justify-between gap-2 mb-5">
-        <RouterLink to="/" class="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white">
+  <main class="hl-auth-backdrop min-h-screen flex items-center justify-center px-4 py-10">
+    <div class="hl-card w-full max-w-[26rem] p-7 sm:p-8 space-y-6">
+      <div class="flex items-center justify-between gap-2">
+        <RouterLink
+          to="/"
+          class="inline-flex items-center gap-1.5 text-[13px] font-medium transition-colors duration-150 hover:text-white"
+          style="color: var(--hl-text-secondary);"
+        >
           <ArrowLeft class="h-3.5 w-3.5" aria-hidden="true" />
           <span>{{ L('返回引导页', 'Back to Portal') }}</span>
         </RouterLink>
         <LanguageToggle compact />
       </div>
 
-      <div class="flex items-center gap-3 mb-6">
-        <div class="flex h-10 w-10 items-center justify-center rounded-2xl bg-sky-500/20 text-sky-400">
-          <ShieldCheck v-if="require2FA" class="h-5 w-5" aria-hidden="true" />
-          <Lock v-else class="h-5 w-5" aria-hidden="true" />
+      <div class="flex items-center gap-3.5">
+        <div
+          v-if="require2FA"
+          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-400/25 bg-sky-400/15 text-sky-300"
+        >
+          <ShieldCheck class="h-5 w-5" aria-hidden="true" />
         </div>
-        <div>
-          <h1 class="text-lg font-bold text-white">{{ require2FA ? L('双因素安全验证', 'Two-Factor Verification') : displaySiteTitle(auth.siteTitle) }}</h1>
-          <p class="text-xs text-slate-400">{{ require2FA ? L('请输入验证器动态口令或一次性恢复码', 'Enter authenticator code or one-time recovery code') : L('登录以查看家庭私有服务与管理后台', 'Sign in to access private home services and admin console') }}</p>
+        <BrandMark v-else size="md" />
+
+        <div class="min-w-0">
+          <h1 class="text-lg font-bold tracking-tight" style="color: var(--hl-text);">
+            {{ require2FA ? L('双因素安全验证', 'Two-Factor Verification') : displaySiteTitle(auth.siteTitle) }}
+          </h1>
+          <p class="mt-0.5 text-[13px]" style="color: var(--hl-text-secondary);">
+            {{ require2FA ? L('请输入验证器动态口令或一次性恢复码', 'Enter authenticator code or one-time recovery code') : L('登录以查看家庭私有服务与管理后台', 'Sign in to access private home services and admin console') }}
+          </p>
         </div>
       </div>
 
-      <div v-if="errorMsg" role="alert" class="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
+      <div v-if="errorMsg" role="alert" class="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-[13px] text-rose-200">
         {{ errorMsg }}
       </div>
 
       <form v-if="!require2FA" @submit.prevent="handleLogin" class="space-y-4">
         <div>
-          <label for="login-username" class="block text-xs text-slate-300 mb-1">{{ L('用户名', 'Username') }}</label>
+          <label for="login-username" class="hl-label">{{ L('用户名', 'Username') }}</label>
           <input
             id="login-username"
             name="username"
@@ -96,12 +109,13 @@ async function handleVerify2FA() {
             required
             autofocus
             data-error="login-username-error"
-            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
+            class="hl-input"
           />
           <span id="login-username-error" class="mwg-field-error">{{ L('请输入用户名', 'Please enter your username') }}</span>
         </div>
+
         <div>
-          <label for="login-password" class="block text-xs text-slate-300 mb-1">{{ L('密码', 'Password') }}</label>
+          <label for="login-password" class="hl-label">{{ L('密码', 'Password') }}</label>
           <div class="relative">
             <input
               id="login-password"
@@ -112,14 +126,14 @@ async function handleVerify2FA() {
               enterkeyhint="done"
               required
               data-error="login-password-error"
-              class="w-full rounded-xl border border-slate-700 bg-slate-950 pl-3 pr-10 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
+              class="hl-input pr-10"
             />
             <button
               type="button"
               :aria-pressed="showPassword"
               :aria-label="showPassword ? L('隐藏密码', 'Hide password') : L('显示密码', 'Show password')"
               @click="showPassword = !showPassword"
-              class="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-200"
+              class="absolute inset-y-0 right-0 flex items-center px-3 text-zinc-400 hover:text-zinc-200 transition-colors duration-150 cursor-pointer"
             >
               <EyeOff v-if="showPassword" class="h-4 w-4" aria-hidden="true" />
               <Eye v-else class="h-4 w-4" aria-hidden="true" />
@@ -127,14 +141,15 @@ async function handleVerify2FA() {
           </div>
           <span id="login-password-error" class="mwg-field-error">{{ L('请输入登录密码', 'Please enter your password') }}</span>
         </div>
-        <button type="submit" :disabled="loading" class="w-full rounded-xl bg-sky-500 py-2.5 text-sm font-medium text-white hover:bg-sky-400 disabled:opacity-50 transition">
+
+        <button type="submit" :disabled="loading" class="hl-btn hl-btn-primary w-full py-2.5 text-sm">
           {{ loading ? L('登录中...', 'Signing in...') : L('登录', 'Sign In') }}
         </button>
       </form>
 
       <form v-else @submit.prevent="handleVerify2FA" class="space-y-4">
         <div>
-          <label for="login-totp" class="block text-xs text-slate-300 mb-1">{{ L('6 位动态码 / 恢复码', '6-digit Code / Recovery Code') }}</label>
+          <label for="login-totp" class="hl-label">{{ L('6 位动态码 / 恢复码', '6-digit Code / Recovery Code') }}</label>
           <input
             id="login-totp"
             name="one-time-code"
@@ -147,15 +162,20 @@ async function handleVerify2FA() {
             required
             autofocus
             data-error="login-totp-error"
-            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-center font-mono text-base tracking-widest text-white focus:border-sky-500 focus:outline-none"
+            class="hl-input text-center font-mono text-lg tracking-[0.25em] tabular-nums"
             placeholder="123456"
           />
           <span id="login-totp-error" class="mwg-field-error">{{ L('请输入有效的 6 位动态验证码或恢复码', 'Please enter a valid 6-digit code or recovery code') }}</span>
         </div>
-        <button type="submit" :disabled="loading" class="w-full rounded-xl bg-sky-500 py-2.5 text-sm font-medium text-white hover:bg-sky-400 disabled:opacity-50 transition">
+        <button type="submit" :disabled="loading" class="hl-btn hl-btn-primary w-full py-2.5 text-sm">
           {{ loading ? L('校验中...', 'Verifying...') : L('验证并登录', 'Verify & Sign In') }}
         </button>
-        <button type="button" @click="require2FA = false" class="w-full text-xs text-slate-400 hover:text-slate-200">
+        <button
+          type="button"
+          @click="require2FA = false"
+          class="w-full py-1 text-[13px] transition-colors duration-150 hover:text-white cursor-pointer"
+          style="color: var(--hl-text-secondary);"
+        >
           {{ L('使用其他账号登录', 'Sign in with another account') }}
         </button>
       </form>

@@ -1,8 +1,10 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watchEffect } from 'vue'
 
 export type Locale = 'zh-CN' | 'en-US'
+export type LocalePreference = 'auto' | Locale
 
 const STORAGE_KEY = 'homelab_locale'
+let listenerAttached = false
 
 function normalizeLocale(raw: string | null | undefined): Locale | null {
   if (!raw) return null
@@ -16,11 +18,31 @@ function normalizeLocale(raw: string | null | undefined): Locale | null {
   return null
 }
 
-function detectInitialLocale(): Locale {
+export function detectBrowserLocale(): Locale {
+  if (typeof navigator !== 'undefined') {
+    if (Array.isArray(navigator.languages)) {
+      for (const candidate of navigator.languages) {
+        const matched = normalizeLocale(candidate)
+        if (matched) return matched
+      }
+    }
+    const fromNav = normalizeLocale(navigator.language)
+    if (fromNav) return fromNav
+    return 'en-US'
+  }
+  return 'zh-CN'
+}
+
+function loadInitialPreference(): LocalePreference {
   if (typeof window !== 'undefined') {
     try {
       const params = new URLSearchParams(window.location.search)
-      const fromQuery = normalizeLocale(params.get('lang'))
+      const rawLang = params.get('lang')
+      if (rawLang && rawLang.trim().toLowerCase() === 'auto') {
+        window.localStorage.removeItem(STORAGE_KEY)
+        return 'auto'
+      }
+      const fromQuery = normalizeLocale(rawLang)
       if (fromQuery) {
         window.localStorage.setItem(STORAGE_KEY, fromQuery)
         return fromQuery
@@ -29,22 +51,26 @@ function detectInitialLocale(): Locale {
       // ignore invalid URL search
     }
     try {
-      const fromStorage = normalizeLocale(window.localStorage.getItem(STORAGE_KEY))
+      const stored = window.localStorage.getItem(STORAGE_KEY)
+      if (stored && stored.trim().toLowerCase() === 'auto') {
+        return 'auto'
+      }
+      const fromStorage = normalizeLocale(stored)
       if (fromStorage) return fromStorage
     } catch {
       // ignore storage failure
     }
   }
-  if (typeof navigator !== 'undefined') {
-    const fromNav = normalizeLocale(navigator.language)
-    if (fromNav) return fromNav
-    return 'en-US'
-  }
-  return 'zh-CN'
+  return 'auto'
 }
 
-export const locale = ref<Locale>(detectInitialLocale())
+export const browserLocale = ref<Locale>(detectBrowserLocale())
+export const localePreference = ref<LocalePreference>(loadInitialPreference())
+export const locale = computed<Locale>(() =>
+  localePreference.value === 'auto' ? browserLocale.value : localePreference.value
+)
 export const isEn = computed(() => locale.value === 'en-US')
+export const isAutoLocale = computed(() => localePreference.value === 'auto')
 
 function syncHtmlLang(next: Locale) {
   if (typeof document !== 'undefined') {
@@ -52,24 +78,43 @@ function syncHtmlLang(next: Locale) {
   }
 }
 
-export function setLocale(next: Locale): void {
-  locale.value = next
+export function setLocale(next: LocalePreference): void {
+  localePreference.value = next
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(STORAGE_KEY, next)
+      if (next === 'auto') {
+        window.localStorage.removeItem(STORAGE_KEY)
+      } else {
+        window.localStorage.setItem(STORAGE_KEY, next)
+      }
     } catch {
       // ignore storage failure
     }
   }
-  syncHtmlLang(next)
+  syncHtmlLang(locale.value)
 }
 
 export function toggleLocale(): void {
-  setLocale(locale.value === 'en-US' ? 'zh-CN' : 'en-US')
+  const next: Locale = locale.value === 'en-US' ? 'zh-CN' : 'en-US'
+  // 切换回浏览器默认语言时清除手动覆盖，恢复自动跟随
+  if (next === browserLocale.value) {
+    setLocale('auto')
+  } else {
+    setLocale(next)
+  }
 }
 
 export function initLocaleSync(): void {
   syncHtmlLang(locale.value)
+  watchEffect(() => {
+    syncHtmlLang(locale.value)
+  })
+  if (typeof window !== 'undefined' && !listenerAttached) {
+    listenerAttached = true
+    window.addEventListener('languagechange', () => {
+      browserLocale.value = detectBrowserLocale()
+    })
+  }
 }
 
 export function L(zh: string, en: string): string {
@@ -108,6 +153,9 @@ export function formatDateTime(val?: string | number | Date | null): string {
 export function useI18n() {
   return {
     locale,
+    localePreference,
+    browserLocale,
+    isAutoLocale,
     isEn,
     setLocale,
     toggleLocale,

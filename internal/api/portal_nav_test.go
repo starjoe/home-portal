@@ -284,3 +284,171 @@ func TestBingWallpaperProxyAndCache(t *testing.T) {
 		t.Fatalf("expected %d bytes jpeg, got %d", len(jpgBytes), wImg.Body.Len())
 	}
 }
+
+func TestDefaultPortalNavAdminAndPublicFlow(t *testing.T) {
+	h, _, _ := setupTestServer(t)
+
+	// 1. 初始未配置时公开读取返回 has_data=false
+	reqInit := httptest.NewRequest(http.MethodGet, "/api/portal/default-nav", nil)
+	wInit := httptest.NewRecorder()
+	h.ServeHTTP(wInit, reqInit)
+	if wInit.Code != http.StatusOK {
+		t.Fatalf("expected 200 for initial public default-nav, got %d", wInit.Code)
+	}
+	var initResp struct {
+		HasData bool `json:"has_data"`
+	}
+	_ = json.Unmarshal(wInit.Body.Bytes(), &initResp)
+	if initResp.HasData {
+		t.Fatalf("expected has_data=false initially")
+	}
+
+	// 2. 未登录或公网访问管理端配置接口必须被拒绝
+	reqUnauth := httptest.NewRequest(http.MethodPut, "/api/admin/default-portal", strings.NewReader(`{"bookmarks":[]}`))
+	reqUnauth.RemoteAddr = "192.168.1.50:12345"
+	reqUnauth.Header.Set("Content-Type", "application/json")
+	wUnauth := httptest.NewRecorder()
+	h.ServeHTTP(wUnauth, reqUnauth)
+	if wUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated admin default-portal PUT, got %d", wUnauth.Code)
+	}
+
+	reqWan := httptest.NewRequest(http.MethodGet, "/api/admin/default-portal", nil)
+	reqWan.RemoteAddr = "203.0.113.10:12345"
+	wWan := httptest.NewRecorder()
+	h.ServeHTTP(wWan, reqWan)
+	if wWan.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for public IP on admin default-portal, got %d", wWan.Code)
+	}
+
+	// 3. 初始化管理员并保存默认导航配置
+	setupBody, _ := json.Marshal(map[string]any{
+		"username":   "admin",
+		"password":   "Secret#2026",
+		"site_title": "MyLab",
+	})
+	reqSetup := httptest.NewRequest(http.MethodPost, "/api/auth/setup", bytes.NewReader(setupBody))
+	reqSetup.RemoteAddr = "192.168.1.50:12345"
+	reqSetup.Header.Set("Content-Type", "application/json")
+	wSetup := httptest.NewRecorder()
+	h.ServeHTTP(wSetup, reqSetup)
+	if wSetup.Code != http.StatusOK {
+		t.Fatalf("setup failed: %d body=%s", wSetup.Code, wSetup.Body.String())
+	}
+	cookies := wSetup.Result().Cookies()
+
+	// 非法 JSON 返回 400
+	reqBad := httptest.NewRequest(http.MethodPut, "/api/admin/default-portal", strings.NewReader("not-json"))
+	reqBad.RemoteAddr = "192.168.1.50:12345"
+	reqBad.Header.Set("Content-Type", "application/json")
+	for _, ck := range cookies {
+		reqBad.AddCookie(ck)
+	}
+	wBad := httptest.NewRecorder()
+	h.ServeHTTP(wBad, reqBad)
+	if wBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid JSON default-portal PUT, got %d", wBad.Code)
+	}
+
+	// 合法默认配置保存
+	defaultPayload := `{
+		"version": 1,
+		"activeEngineId": "google",
+		"showClock": false,
+		"bookmarks": [{"id":"b1","name":"Home","url":"https://example.com","group":"常用导航"}],
+		"appearance": {"theme":"daylight","viewMode":"compact","columns":4,"enableLiveIframe":false}
+	}`
+	reqSave := httptest.NewRequest(http.MethodPut, "/api/admin/default-portal", strings.NewReader(defaultPayload))
+	reqSave.RemoteAddr = "192.168.1.50:12345"
+	reqSave.Header.Set("Content-Type", "application/json")
+	for _, ck := range cookies {
+		reqSave.AddCookie(ck)
+	}
+	wSave := httptest.NewRecorder()
+	h.ServeHTTP(wSave, reqSave)
+	if wSave.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid default-portal PUT, got %d body=%s", wSave.Code, wSave.Body.String())
+	}
+
+	// 4. 公开读取默认导航应返回管理员配置内容
+	reqPublic := httptest.NewRequest(http.MethodGet, "/api/portal/default-nav", nil)
+	wPublic := httptest.NewRecorder()
+	h.ServeHTTP(wPublic, reqPublic)
+	if wPublic.Code != http.StatusOK {
+		t.Fatalf("expected 200 for public default-nav GET, got %d", wPublic.Code)
+	}
+	var pubResp struct {
+		HasData bool `json:"has_data"`
+		Data    struct {
+			ActiveEngineId string `json:"activeEngineId"`
+			ShowClock      bool   `json:"showClock"`
+			Appearance     struct {
+				Theme   string `json:"theme"`
+				Columns int    `json:"columns"`
+			} `json:"appearance"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(wPublic.Body.Bytes(), &pubResp); err != nil {
+		t.Fatal(err)
+	}
+	if !pubResp.HasData || pubResp.Data.ActiveEngineId != "google" || pubResp.Data.ShowClock || pubResp.Data.Appearance.Theme != "daylight" || pubResp.Data.Appearance.Columns != 4 {
+		t.Fatalf("unexpected public default-nav response: %+v", pubResp)
+	}
+
+	// 5. 全局系统设置保存不得覆盖 default_portal_nav_json
+	settingsPayload, _ := json.Marshal(map[string]any{
+		"site_title":             "MyLab Updated",
+		"ddns_domain":            "home.example.com",
+		"default_wan_https_port": 8443,
+		"host_lan_ip":            "192.168.1.10",
+		"lan_probe_enabled":      true,
+		"admin_lan_only":         true,
+		"admin_allow_cidrs":      "192.168.0.0/16",
+		"admin_deny_status":      403,
+	})
+	reqSet := httptest.NewRequest(http.MethodPut, "/api/admin/settings", bytes.NewReader(settingsPayload))
+	reqSet.RemoteAddr = "192.168.1.50:12345"
+	reqSet.Header.Set("Content-Type", "application/json")
+	for _, ck := range cookies {
+		reqSet.AddCookie(ck)
+	}
+	wSet := httptest.NewRecorder()
+	h.ServeHTTP(wSet, reqSet)
+	if wSet.Code != http.StatusOK {
+		t.Fatalf("settings update failed: %d body=%s", wSet.Code, wSet.Body.String())
+	}
+
+	reqPublicAfter := httptest.NewRequest(http.MethodGet, "/api/portal/default-nav", nil)
+	wPublicAfter := httptest.NewRecorder()
+	h.ServeHTTP(wPublicAfter, reqPublicAfter)
+	var afterResp struct {
+		HasData bool `json:"has_data"`
+	}
+	_ = json.Unmarshal(wPublicAfter.Body.Bytes(), &afterResp)
+	if !afterResp.HasData {
+		t.Fatalf("expected default-nav to remain intact after saving system settings")
+	}
+
+	// 6. 重置默认导航应清空自定义配置
+	reqDel := httptest.NewRequest(http.MethodDelete, "/api/admin/default-portal", nil)
+	reqDel.RemoteAddr = "192.168.1.50:12345"
+	for _, ck := range cookies {
+		reqDel.AddCookie(ck)
+	}
+	wDel := httptest.NewRecorder()
+	h.ServeHTTP(wDel, reqDel)
+	if wDel.Code != http.StatusOK {
+		t.Fatalf("expected 200 for default-portal DELETE, got %d", wDel.Code)
+	}
+
+	reqResetCheck := httptest.NewRequest(http.MethodGet, "/api/portal/default-nav", nil)
+	wResetCheck := httptest.NewRecorder()
+	h.ServeHTTP(wResetCheck, reqResetCheck)
+	var resetResp struct {
+		HasData bool `json:"has_data"`
+	}
+	_ = json.Unmarshal(wResetCheck.Body.Bytes(), &resetResp)
+	if resetResp.HasData {
+		t.Fatalf("expected has_data=false after DELETE reset")
+	}
+}

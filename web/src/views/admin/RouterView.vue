@@ -251,65 +251,66 @@ onMounted(loadAll)
 <template>
   <div class="space-y-6">
     <!-- 顶部栏 -->
-    <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex flex-wrap items-center justify-between gap-4">
       <div>
-        <h1 class="text-xl font-bold text-white">{{ L('路由器联动与配置漂移对账', 'Router Orchestration & Drift Reconciliation') }}</h1>
-        <p class="mt-1 text-xs text-slate-400">{{ L('所有自动化规则均注入 [HomePortal:managed:...] 标识，严禁修改或误删您的手工防火墙策略', 'All managed rules carry [HomePortal:managed:...] tags; your manual firewall policies are never touched') }}</p>
+        <h1 class="text-xl font-bold tracking-tight text-zinc-100">{{ L('路由器联动与配置漂移对账', 'Router Orchestration & Drift Reconciliation') }}</h1>
+        <p class="mt-1 text-[13px] text-zinc-400">{{ L('所有自动化规则均注入 [HomePortal:managed:...] 标识，严禁修改或误删您的手工防火墙策略', 'All managed rules carry [HomePortal:managed:...] tags; your manual firewall policies are never touched') }}</p>
       </div>
-      <button
-        type="button"
-        @click="openCreateModal"
-        class="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-4 py-2 text-sm font-medium text-white hover:bg-sky-400 transition"
-      >
+      <button type="button" @click="openCreateModal" class="hl-btn hl-btn-primary">
         <Plus class="h-4 w-4" aria-hidden="true" />
         <span>{{ L('添加路由器', 'Add Router') }}</span>
       </button>
     </div>
 
-    <div v-if="errMsg" role="alert" class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">{{ errMsg }}</div>
-    <div v-if="msg" role="status" class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">{{ msg }}</div>
+    <div v-if="errMsg" role="alert" class="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-[13px] text-rose-200">{{ errMsg }}</div>
+    <div v-if="msg" role="status" class="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-[13px] text-emerald-200">{{ msg }}</div>
 
-    <!-- 已连接路由器全宽列表 -->
-    <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-3">
+    <!-- 已连接路由器 -->
+    <div class="hl-card p-5 sm:p-6 space-y-4">
       <div class="flex items-center justify-between">
-        <div class="flex items-center gap-2 text-sm font-semibold text-white">
+        <div class="flex items-center gap-2 text-sm font-semibold text-zinc-100">
           <RouterIcon class="h-4 w-4 text-sky-400" aria-hidden="true" />
           <span>{{ L('已连接路由器', 'Connected Routers') }}</span>
         </div>
-        <span class="text-xs text-slate-400">{{ L(`共 ${routers.length} 个节点`, `${routers.length} nodes`) }}</span>
+        <span class="text-xs tabular-nums text-zinc-400">{{ L(`共 ${routers.length} 个节点`, `${routers.length} nodes`) }}</span>
       </div>
 
-      <div v-if="routers.length === 0" class="rounded-xl border border-dashed border-slate-800 py-8 text-center space-y-3">
-        <p class="text-xs text-slate-400">{{ L('尚未添加任何路由器节点', 'No router nodes configured yet') }}</p>
-        <button type="button" @click="openCreateModal" class="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-400">
-          <Plus class="h-3.5 w-3.5" aria-hidden="true" /> {{ L('添加主路由 (OPNsense)', 'Add Primary Router (OPNsense)') }}
+      <div v-if="routers.length === 0" class="rounded-xl border border-dashed border-white/10 py-10 text-center space-y-3">
+        <p class="text-[13px] text-zinc-400">{{ L('尚未添加任何路由器节点', 'No router nodes configured yet') }}</p>
+        <button type="button" @click="openCreateModal" class="hl-btn hl-btn-primary">
+          <Plus class="h-4 w-4" aria-hidden="true" />
+          <span>{{ L('添加主路由 (OPNsense)', 'Add Primary Router (OPNsense)') }}</span>
         </button>
       </div>
 
-      <div v-for="r in routers" :key="r.id" class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 text-xs">
+      <div v-for="r in routers" :key="r.id" class="hl-card-subtle flex flex-wrap items-center justify-between gap-4 p-4">
         <div>
-          <div class="flex items-center gap-2 font-semibold text-white">
+          <div class="flex flex-wrap items-center gap-2.5 text-sm font-semibold text-zinc-100">
             <span>{{ r.name }}</span>
-            <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-sky-300">{{ r.type }}</span>
-            <span v-if="r.is_default" class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] text-emerald-300">{{ L('默认', 'Default') }}</span>
-            <span v-if="!r.enabled" class="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-400">{{ L('已禁用', 'Disabled') }}</span>
+            <span class="font-mono text-xs font-medium text-sky-300">{{ r.type }}</span>
+            <span v-if="r.is_default" class="text-xs font-medium text-emerald-300">· {{ L('默认', 'Default') }}</span>
+            <span v-if="!r.enabled" class="text-xs font-medium text-zinc-500">· {{ L('已禁用', 'Disabled') }}</span>
           </div>
-          <div class="mt-1 font-mono text-slate-400">{{ r.endpoint }} · {{ L('接口', 'Interface') }} {{ r.wan_interface }} · Key {{ r.auth_masked }}</div>
+          <div class="mt-1 font-mono text-xs text-zinc-400">{{ r.endpoint }} · {{ L('接口', 'Interface') }} {{ r.wan_interface }} · Key {{ r.auth_masked }}</div>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <button type="button" @click="editRouter(r)" class="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-slate-200 hover:bg-slate-700">
-            <Pencil class="h-3.5 w-3.5 text-sky-300" aria-hidden="true" /> {{ L('编辑', 'Edit') }}
+          <button type="button" @click="editRouter(r)" class="hl-btn hl-btn-secondary py-1.5 px-3 text-xs">
+            <Pencil class="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+            <span>{{ L('编辑', 'Edit') }}</span>
           </button>
-          <button type="button" @click="testConn(r.id)" class="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-slate-200 hover:bg-slate-700">
-            <CheckCircle2 class="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" /> {{ L('测试连通性', 'Test Connection') }}
+          <button type="button" @click="testConn(r.id)" class="hl-btn hl-btn-secondary py-1.5 px-3 text-xs">
+            <CheckCircle2 class="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+            <span>{{ L('测试连通性', 'Test Connection') }}</span>
           </button>
-          <button type="button" @click="scanDrift(r.id)" :disabled="busy" class="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-sky-300 hover:bg-slate-700">
-            <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" /> {{ L('漂移检测', 'Detect Drift') }}
+          <button type="button" @click="scanDrift(r.id)" :disabled="busy" class="hl-btn hl-btn-secondary py-1.5 px-3 text-xs text-sky-300">
+            <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{{ L('漂移检测', 'Detect Drift') }}</span>
           </button>
-          <button type="button" @click="reconcile(r.id)" :disabled="busy" class="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 py-1.5 text-amber-300 hover:bg-amber-500/30">
-            <Wrench class="h-3.5 w-3.5" aria-hidden="true" /> {{ L('一键修复', 'Reconcile') }}
+          <button type="button" @click="reconcile(r.id)" :disabled="busy" class="hl-btn border border-amber-400/30 bg-amber-400/15 text-amber-300 hover:bg-amber-400/25 py-1.5 px-3 text-xs">
+            <Wrench class="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{{ L('一键修复', 'Reconcile') }}</span>
           </button>
-          <button type="button" @click="removeRouter(r)" class="p-1.5 text-slate-500 hover:text-rose-400" :aria-label="L(`删除路由器 ${r.name}`, `Delete router ${r.name}`)" :title="L('删除路由器配置', 'Delete router')">
+          <button type="button" @click="removeRouter(r)" class="rounded-lg p-1.5 text-zinc-500 hover:bg-rose-500/15 hover:text-rose-400 transition-colors duration-150 cursor-pointer" :aria-label="L(`删除路由器 ${r.name}`, `Delete router ${r.name}`)" :title="L('删除路由器配置', 'Delete router')">
             <Trash2 class="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
@@ -317,27 +318,27 @@ onMounted(loadAll)
     </div>
 
     <!-- 漂移对账结果 -->
-    <div v-if="driftReport" class="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-3">
+    <div v-if="driftReport" class="hl-card p-5 space-y-3">
       <div class="flex items-center justify-between">
-        <span class="text-sm font-semibold text-white">{{ L('漂移对账结果', 'Drift Report') }} ({{ driftReport.router_name }})</span>
-        <span class="text-xs text-slate-400">{{ L(`发现 ${driftReport.items.length} 处差异`, `${driftReport.items.length} discrepancies found`) }}</span>
+        <span class="text-sm font-semibold text-zinc-100">{{ L('漂移对账结果', 'Drift Report') }} ({{ driftReport.router_name }})</span>
+        <span class="text-xs tabular-nums text-zinc-400">{{ L(`发现 ${driftReport.items.length} 处差异`, `${driftReport.items.length} discrepancies found`) }}</span>
       </div>
-      <div v-if="driftReport.items.length === 0" class="text-xs text-emerald-300">{{ L('路由器托管规则与本地完全一致，无配置漂移。', 'Managed rules match local state with zero drift.') }}</div>
-      <div v-for="(item, idx) in driftReport.items" :key="idx" class="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100">
-        <div class="font-semibold">{{ item.kind }} · {{ L('端口', 'Port') }} {{ item.wan_port }}/{{ item.proto }}</div>
-        <div class="mt-1 text-amber-200/80">{{ item.reason }}</div>
+      <div v-if="driftReport.items.length === 0" class="text-[13px] text-emerald-300">{{ L('路由器托管规则与本地完全一致，无配置漂移。', 'Managed rules match local state with zero drift.') }}</div>
+      <div v-for="(item, idx) in driftReport.items" :key="idx" class="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-[13px] text-amber-100">
+        <div class="font-semibold tabular-nums">{{ item.kind }} · {{ L('端口', 'Port') }} {{ item.wan_port }}/{{ item.proto }}</div>
+        <div class="mt-1 text-xs text-amber-200/80">{{ item.reason }}</div>
       </div>
     </div>
 
     <!-- 路由器实时全部端口转发 -->
-    <div class="rounded-2xl border border-slate-800 bg-slate-900/70 overflow-hidden">
-      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3">
+    <div class="hl-card overflow-hidden">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-5 py-3.5">
         <div>
-          <div class="text-sm font-semibold text-white">{{ L('路由器全部端口转发（实时拉取）', 'All Router Port Forwards (Live)') }}</div>
-          <div class="text-[11px] text-slate-400">
+          <div class="text-sm font-semibold text-zinc-100">{{ L('路由器全部端口转发（实时拉取）', 'All Router Port Forwards (Live)') }}</div>
+          <div class="mt-0.5 text-xs tabular-nums text-zinc-400">
             {{ L('共', 'Total') }} {{ allPortForwards.length }} {{ L('条', '') }} ·
             <span class="text-sky-300">{{ L('本程序托管', 'Managed') }} {{ pfStats.managed }} {{ L('条', '') }}</span> ·
-            <span class="text-slate-500">{{ L('外部规则只读', 'External read-only') }} {{ pfStats.external }} {{ L('条', '') }}</span>
+            <span class="text-zinc-400">{{ L('外部规则只读', 'External read-only') }} {{ pfStats.external }} {{ L('条', '') }}</span>
           </div>
         </div>
         <div class="flex items-center gap-2">
@@ -347,7 +348,7 @@ onMounted(loadAll)
             id="pf-router-select"
             v-model.number="selectedRouterId"
             @change="loadPortForwards(selectedRouterId)"
-            class="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+            class="hl-select w-auto min-block-size-0 py-1.5 text-xs"
           >
             <option v-for="r in routers" :key="r.id" :value="r.id">{{ r.name }}</option>
           </select>
@@ -355,84 +356,79 @@ onMounted(loadAll)
             type="button"
             @click="loadPortForwards(selectedRouterId)"
             :disabled="pfLoading || !selectedRouterId"
-            class="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+            class="hl-btn hl-btn-secondary py-1.5 px-3 text-xs"
           >
-            <RefreshCw :class="['h-3.5 w-3.5', pfLoading ? 'animate-spin' : '']" aria-hidden="true" /> {{ L('刷新端口列表', 'Refresh Rules') }}
+            <RefreshCw :class="['h-3.5 w-3.5', pfLoading ? 'animate-spin' : '']" aria-hidden="true" />
+            <span>{{ L('刷新端口列表', 'Refresh Rules') }}</span>
           </button>
         </div>
       </div>
 
       <div tabindex="0" role="region" :aria-label="L('路由器全部端口转发规则表', 'All router port forwards')" class="mwg-table-wrap">
-        <table class="w-full text-left text-xs">
-          <thead class="border-b border-slate-800 text-slate-400 whitespace-nowrap">
+        <table class="hl-table w-full text-left">
+          <thead class="whitespace-nowrap">
             <tr>
-              <th scope="col" class="px-4 py-2.5">{{ L('来源归属', 'Ownership') }}</th>
-              <th scope="col" class="px-4 py-2.5">{{ L('接口', 'Interface') }}</th>
-              <th scope="col" class="px-4 py-2.5">{{ L('WAN 端口 / 协议', 'WAN Port / Proto') }}</th>
-              <th scope="col" class="px-4 py-2.5">{{ L('内网转发目标', 'Target') }}</th>
-              <th scope="col" class="px-4 py-2.5">{{ L('状态', 'Status') }}</th>
-              <th scope="col" class="px-4 py-2.5">{{ L('规则描述', 'Description') }}</th>
-              <th scope="col" class="px-4 py-2.5 text-right">{{ L('操作', 'Actions') }}</th>
+              <th scope="col">{{ L('来源归属', 'Ownership') }}</th>
+              <th scope="col">{{ L('接口', 'Interface') }}</th>
+              <th scope="col">{{ L('WAN 端口 / 协议', 'WAN Port / Proto') }}</th>
+              <th scope="col">{{ L('内网转发目标', 'Target') }}</th>
+              <th scope="col">{{ L('状态', 'Status') }}</th>
+              <th scope="col">{{ L('规则描述', 'Description') }}</th>
+              <th scope="col" class="text-right">{{ L('操作', 'Actions') }}</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-slate-800/80">
+          <tbody class="divide-y divide-white/[0.06]">
             <tr v-if="!pfLoading && allPortForwards.length === 0">
-              <td colspan="7" class="px-4 py-6 text-center text-slate-500">
+              <td colspan="7" class="py-8 text-center text-[13px] text-zinc-500">
                 {{ selectedRouterId ? L('该路由器暂无端口转发规则（或尚未连通）', 'No port forward rules on this router (or unreachable)') : L('请先点击右上角「添加路由器」并连接路由器', 'Click "Add Router" above to connect a router') }}
               </td>
             </tr>
             <tr
               v-for="pf in allPortForwards"
               :key="pf.uuid || `${pf.wan_port}-${pf.proto}`"
-              :class="pf.managed ? 'hover:bg-slate-800/40' : 'bg-slate-950/35 text-slate-500 opacity-60'"
+              :class="pf.managed ? '' : 'bg-white/[0.015] text-zinc-400'"
             >
-              <td class="px-4 py-2.5 whitespace-nowrap">
+              <td class="whitespace-nowrap">
                 <span
                   v-if="pf.managed"
-                  class="inline-flex items-center rounded-full border border-sky-500/30 bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-300"
+                  class="inline-flex items-center rounded-full border border-sky-400/30 bg-sky-400/12 px-2.5 py-0.5 text-xs font-medium text-sky-300"
                 >
                   {{ L('HomePortal 托管', 'Managed') }}
                 </span>
                 <span
                   v-else
-                  class="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-800/70 px-2 py-0.5 text-[11px] text-slate-400"
+                  class="inline-flex items-center gap-1 text-xs text-zinc-400"
                 >
-                  <Lock class="h-3 w-3" aria-hidden="true" /> {{ L('外部规则 · 只读', 'External · Read-Only') }}
+                  <Lock class="h-3 w-3" aria-hidden="true" /> {{ L('外部只读', 'External') }}
                 </span>
               </td>
-              <td class="px-4 py-2.5 whitespace-nowrap font-mono">{{ pf.interface || 'wan' }}</td>
-              <td :class="['px-4 py-2.5 whitespace-nowrap font-mono', pf.managed ? 'text-sky-300' : 'text-slate-400']">
+              <td class="whitespace-nowrap font-mono text-xs">{{ pf.interface || 'wan' }}</td>
+              <td :class="['whitespace-nowrap font-mono text-xs tabular-nums', pf.managed ? 'text-sky-300' : 'text-zinc-400']">
                 {{ pf.wan_port_text || pf.wan_port || '*' }} / {{ pf.proto || 'tcp' }}
               </td>
-              <td :class="['px-4 py-2.5 whitespace-nowrap font-mono', pf.managed ? 'text-slate-200' : 'text-slate-500']">
+              <td :class="['whitespace-nowrap font-mono text-xs tabular-nums', pf.managed ? 'text-zinc-200' : 'text-zinc-400']">
                 {{ pf.target_ip ? `${pf.target_ip}:${pf.target_port_text || pf.target_port || '*'}` : '-' }}
               </td>
-              <td class="px-4 py-2.5 whitespace-nowrap">
-                <span :class="pf.enabled ? (pf.managed ? 'text-emerald-300' : 'text-slate-400') : 'text-slate-500'">
+              <td class="whitespace-nowrap text-xs">
+                <span :class="pf.enabled ? (pf.managed ? 'text-emerald-300' : 'text-zinc-300') : 'text-zinc-500'">
                   {{ pf.enabled ? L('已启用', 'Enabled') : L('已禁用', 'Disabled') }}
                 </span>
               </td>
-              <td class="px-4 py-2.5 max-w-xs truncate" :title="pf.description">{{ pf.description || '-' }}</td>
-              <td class="px-4 py-2.5 text-right whitespace-nowrap">
+              <td class="max-w-xs truncate" :title="pf.description">{{ pf.description || '-' }}</td>
+              <td class="text-right whitespace-nowrap">
                 <button
                   v-if="pf.managed"
                   type="button"
                   @click="deletePortForward(pf)"
-                  class="inline-flex items-center gap-1 rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-300"
+                  class="inline-flex items-center gap-1 rounded-lg p-1.5 text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300 transition-colors duration-150 cursor-pointer"
                   :aria-label="L(`删除托管规则 ${pf.wan_port_text || pf.wan_port}/${pf.proto}`, `Delete managed rule ${pf.wan_port_text || pf.wan_port}/${pf.proto}`)"
                   :title="L('删除本程序托管的端口转发', 'Delete managed port forward')"
                 >
-                  <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+                  <Trash2 class="h-4 w-4" aria-hidden="true" />
                 </button>
-                <button
-                  v-else
-                  type="button"
-                  disabled
-                  class="inline-flex cursor-not-allowed items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-slate-600"
-                  :title="L('非本程序添加，禁止删除', 'Unmanaged rule cannot be deleted')"
-                >
-                  <Lock class="h-3 w-3" aria-hidden="true" /> {{ L('禁止删除', 'Protected') }}
-                </button>
+                <span v-else class="inline-flex items-center gap-1 text-xs text-zinc-500" :title="L('非本程序添加，禁止删除', 'Unmanaged rule cannot be deleted')">
+                  <Lock class="h-3 w-3" aria-hidden="true" /> {{ L('受保护', 'Protected') }}
+                </span>
               </td>
             </tr>
           </tbody>
@@ -441,29 +437,31 @@ onMounted(loadAll)
     </div>
 
     <!-- 本地托管规则表 -->
-    <div class="rounded-2xl border border-slate-800 bg-slate-900/70 overflow-hidden">
-      <div class="border-b border-slate-800 px-4 py-3 text-sm font-semibold text-white">{{ L('本系统本地规则映射（端口引用计数账本）', 'Local Managed Rules Ledger (Port Ref-Counting)') }}</div>
+    <div class="hl-card overflow-hidden">
+      <div class="border-b border-white/[0.07] px-5 py-3.5 text-sm font-semibold text-zinc-100">
+        {{ L('本系统本地规则映射（端口引用计数账本）', 'Local Managed Rules Ledger (Port Ref-Counting)') }}
+      </div>
       <div tabindex="0" role="region" :aria-label="L('本地端口引用计数账本', 'Local managed rules ledger')" class="mwg-table-wrap">
-        <table class="w-full text-left text-xs">
-          <thead class="border-b border-slate-800 text-slate-400 whitespace-nowrap">
+        <table class="hl-table w-full text-left">
+          <thead class="whitespace-nowrap">
             <tr>
-              <th scope="col" class="px-4 py-2.5">{{ L('WAN 端口 / 协议', 'WAN Port / Proto') }}</th>
-              <th scope="col" class="px-4 py-2.5">{{ L('转发目标', 'Target') }}</th>
-              <th scope="col" class="px-4 py-2.5">OPNsense UUID</th>
-              <th scope="col" class="px-4 py-2.5">{{ L('规则标识', 'Tag') }}</th>
-              <th scope="col" class="px-4 py-2.5">{{ L('同步状态', 'Sync Status') }}</th>
+              <th scope="col">{{ L('WAN 端口 / 协议', 'WAN Port / Proto') }}</th>
+              <th scope="col">{{ L('转发目标', 'Target') }}</th>
+              <th scope="col">OPNsense UUID</th>
+              <th scope="col">{{ L('规则标识', 'Tag') }}</th>
+              <th scope="col">{{ L('同步状态', 'Sync Status') }}</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-slate-800/80">
+          <tbody class="divide-y divide-white/[0.06]">
             <tr v-if="rules.length === 0">
-              <td colspan="5" class="px-4 py-6 text-center text-slate-500">{{ L('暂无托管路由器规则', 'No managed router rules') }}</td>
+              <td colspan="5" class="py-8 text-center text-[13px] text-zinc-500">{{ L('暂无托管路由器规则', 'No managed router rules') }}</td>
             </tr>
             <tr v-for="rule in rules" :key="rule.id">
-              <td class="px-4 py-2.5 whitespace-nowrap font-mono text-sky-300">{{ rule.wan_port }} / {{ rule.proto }}</td>
-              <td class="px-4 py-2.5 whitespace-nowrap font-mono text-slate-200">{{ rule.target_ip }}:{{ rule.target_port }}</td>
-              <td class="px-4 py-2.5 font-mono text-[11px] text-slate-400">DNAT: {{ rule.dnat_rule_id }}<br />Filter: {{ rule.filter_rule_id }}</td>
-              <td class="px-4 py-2.5 text-slate-300">{{ rule.description }}</td>
-              <td class="px-4 py-2.5 whitespace-nowrap"><StatusBadge :status="rule.sync_status" /></td>
+              <td class="whitespace-nowrap font-mono text-xs tabular-nums text-sky-300">{{ rule.wan_port }} / {{ rule.proto }}</td>
+              <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-200">{{ rule.target_ip }}:{{ rule.target_port }}</td>
+              <td class="font-mono text-xs text-zinc-400">DNAT: {{ rule.dnat_rule_id }}<br />Filter: {{ rule.filter_rule_id }}</td>
+              <td class="text-zinc-300">{{ rule.description }}</td>
+              <td class="whitespace-nowrap"><StatusBadge :status="rule.sync_status" /></td>
             </tr>
           </tbody>
         </table>
@@ -478,83 +476,86 @@ onMounted(loadAll)
       @close="modalOpen = false"
     >
       <template #icon>
-        <RouterIcon class="h-4 w-4 text-sky-400" aria-hidden="true" />
+        <div class="flex h-9 w-9 items-center justify-center rounded-xl border border-sky-400/25 bg-sky-400/12 text-sky-300">
+          <RouterIcon class="h-4.5 w-4.5" aria-hidden="true" />
+        </div>
       </template>
 
       <form @submit.prevent="saveRouter" class="p-6 space-y-4">
-        <div v-if="modalErr" role="alert" class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+        <div v-if="modalErr" role="alert" class="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-[13px] text-rose-200">
           {{ modalErr }}
         </div>
 
         <div>
-          <label for="router-name" class="block text-xs text-slate-300 mb-1">{{ L('节点名称', 'Router Name') }}</label>
-          <input id="router-name" v-model="form.name" required autofocus class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white" />
+          <label for="router-name" class="hl-label">{{ L('节点名称', 'Router Name') }}</label>
+          <input id="router-name" v-model="form.name" required autofocus class="hl-input" />
         </div>
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
-            <label for="router-type" class="block text-xs text-slate-300 mb-1">{{ L('驱动类型', 'Driver Type') }}</label>
-            <select id="router-type" v-model="form.type" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">
+            <label for="router-type" class="hl-label">{{ L('驱动类型', 'Driver Type') }}</label>
+            <select id="router-type" v-model="form.type" class="hl-select">
               <option value="opnsense">OPNsense</option>
               <option value="openwrt">{{ L('OpenWrt (Phase 4 预留)', 'OpenWrt (Reserved)') }}</option>
             </select>
           </div>
           <div>
-            <label for="router-wan-iface" class="block text-xs text-slate-300 mb-1">{{ L('WAN 接口名称', 'WAN Interface') }}</label>
-            <input id="router-wan-iface" v-model="form.wan_interface" spellcheck="false" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white" placeholder="wan" />
+            <label for="router-wan-iface" class="hl-label">{{ L('WAN 接口名称', 'WAN Interface') }}</label>
+            <input id="router-wan-iface" v-model="form.wan_interface" spellcheck="false" class="hl-input font-mono text-[13px]" placeholder="wan" />
           </div>
         </div>
         <div>
-          <label for="router-endpoint" class="block text-xs text-slate-300 mb-1">{{ L('管理 API 地址', 'API Endpoint URL') }}</label>
-          <input id="router-endpoint" v-model="form.endpoint" type="url" required spellcheck="false" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white" :placeholder="L('http://192.168.10.1 或 https://192.168.10.1', 'http://192.168.10.1 or https://192.168.10.1')" />
-          <p class="mt-1 text-[11px] text-slate-500">{{ L('若 OPNsense 后台使用 HTTP 访问（未开启 HTTPS），请填写 http:// 开头地址', 'Use http:// if your OPNsense Web UI runs on plain HTTP') }}</p>
+          <label for="router-endpoint" class="hl-label">{{ L('管理 API 地址', 'API Endpoint URL') }}</label>
+          <input id="router-endpoint" v-model="form.endpoint" type="url" required spellcheck="false" class="hl-input font-mono text-[13px]" :placeholder="L('http://192.168.10.1 或 https://192.168.10.1', 'http://192.168.10.1 or https://192.168.10.1')" />
+          <p class="mt-1.5 text-xs text-zinc-500">{{ L('若 OPNsense 后台使用 HTTP 访问（未开启 HTTPS），请填写 http:// 开头地址', 'Use http:// if your OPNsense Web UI runs on plain HTTP') }}</p>
         </div>
-        <div v-if="form.type === 'opnsense'" class="flex items-center justify-between gap-3 rounded-xl border border-dashed border-slate-700 bg-slate-950/60 px-3 py-2">
-          <span class="text-[11px] text-slate-400">{{ L('支持导入 OPNsense 下载的', 'Import OPNsense') }} <code class="text-sky-300">apikey.txt</code></span>
+        <div v-if="form.type === 'opnsense'" class="flex items-center justify-between gap-3 rounded-xl border border-dashed border-white/15 bg-white/[0.02] px-3.5 py-2.5">
+          <span class="text-xs text-zinc-400">{{ L('支持导入 OPNsense 下载的', 'Import OPNsense') }} <code class="text-sky-300">apikey.txt</code></span>
           <input ref="keyFileInput" type="file" accept=".txt,text/plain" class="hidden" @change="handleKeyFileSelect" />
-          <button type="button" @click="keyFileInput?.click()" class="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg bg-slate-800 px-3 py-1.5 text-[11px] font-medium text-sky-300 hover:bg-slate-700">
-            <Upload class="h-3 w-3" aria-hidden="true" /> {{ L('导入文件', 'Import File') }}
+          <button type="button" @click="keyFileInput?.click()" class="hl-btn hl-btn-secondary py-1.5 px-3 text-xs text-sky-300">
+            <Upload class="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{{ L('导入文件', 'Import File') }}</span>
           </button>
         </div>
         <div>
-          <label for="router-api-key" class="block text-xs text-slate-300 mb-1">API Key {{ form.id > 0 ? L('（留空则保留原密钥）', '(leave blank to keep existing)') : '' }}</label>
-          <input id="router-api-key" v-model="form.api_key" @paste="handleKeyPaste" autocomplete="off" spellcheck="false" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-mono text-white" :placeholder="L('可粘贴 apikey.txt 全文自动识别', 'Paste apikey.txt content to auto-fill')" />
+          <label for="router-api-key" class="hl-label">API Key {{ form.id > 0 ? L('（留空则保留原密钥）', '(leave blank to keep existing)') : '' }}</label>
+          <input id="router-api-key" v-model="form.api_key" @paste="handleKeyPaste" autocomplete="off" spellcheck="false" class="hl-input font-mono text-[13px]" :placeholder="L('可粘贴 apikey.txt 全文自动识别', 'Paste apikey.txt content to auto-fill')" />
         </div>
         <div>
-          <label for="router-api-secret" class="block text-xs text-slate-300 mb-1">API Secret {{ form.id > 0 ? L('（留空则保留原密钥）', '(leave blank to keep existing)') : '' }}</label>
-          <input id="router-api-secret" v-model="form.api_secret" type="password" autocomplete="new-password" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-mono text-white" :placeholder="L('填入 secret= 后面的密钥', 'Enter the secret value')" />
+          <label for="router-api-secret" class="hl-label">API Secret {{ form.id > 0 ? L('（留空则保留原密钥）', '(leave blank to keep existing)') : '' }}</label>
+          <input id="router-api-secret" v-model="form.api_secret" type="password" autocomplete="new-password" class="hl-input font-mono text-[13px]" :placeholder="L('填入 secret= 后面的密钥', 'Enter the secret value')" />
         </div>
-        <div class="flex flex-wrap gap-4 text-xs text-slate-300">
-          <label class="flex items-center gap-1.5"><input v-model="form.insecure_skip_verify" type="checkbox" /> {{ L('忽略自签名证书', 'Skip TLS Verify') }}</label>
-          <label class="flex items-center gap-1.5"><input v-model="form.enabled" type="checkbox" /> {{ L('启用', 'Enabled') }}</label>
-          <label class="flex items-center gap-1.5"><input v-model="form.is_default" type="checkbox" /> {{ L('设为默认', 'Set as Default') }}</label>
+        <div class="flex flex-wrap gap-4 text-[13px] text-zinc-300">
+          <label class="flex items-center gap-2 cursor-pointer"><input v-model="form.insecure_skip_verify" type="checkbox" class="h-4 w-4 rounded" /> {{ L('忽略自签名证书', 'Skip TLS Verify') }}</label>
+          <label class="flex items-center gap-2 cursor-pointer"><input v-model="form.enabled" type="checkbox" class="h-4 w-4 rounded" /> {{ L('启用', 'Enabled') }}</label>
+          <label class="flex items-center gap-2 cursor-pointer"><input v-model="form.is_default" type="checkbox" class="h-4 w-4 rounded" /> {{ L('设为默认', 'Set as Default') }}</label>
         </div>
 
         <!-- 原生 <details> 手风琴：OPNsense API 密钥获取指引 -->
-        <details v-if="form.type === 'opnsense'" :open="guideOpen" class="mwg-details border-t border-slate-800 pt-3">
-          <summary class="flex w-full items-center justify-between text-xs font-medium text-sky-300 hover:text-sky-200">
+        <details v-if="form.type === 'opnsense'" :open="guideOpen" class="mwg-details border-t pt-3.5" style="border-color: var(--hl-border);">
+          <summary class="flex w-full items-center justify-between text-[13px] font-medium text-sky-300 hover:text-sky-200">
             <span class="inline-flex items-center gap-1.5">
-              <HelpCircle class="h-3.5 w-3.5" aria-hidden="true" />
+              <HelpCircle class="h-4 w-4" aria-hidden="true" />
               <span>{{ L('如何获取 OPNsense API 密钥？', 'How to get an OPNsense API key?') }}</span>
             </span>
-            <ChevronDown class="mwg-chevron h-3.5 w-3.5" aria-hidden="true" />
+            <ChevronDown class="mwg-chevron h-4 w-4" aria-hidden="true" />
           </summary>
-          <div class="mt-2.5 space-y-2 rounded-xl bg-slate-950/80 p-3 text-[11px] leading-relaxed text-slate-300">
+          <div class="mt-3 space-y-2 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3.5 text-xs leading-relaxed text-zinc-300">
             <p><span class="font-semibold text-white">{{ L('1. 创建专用用户：', '1. Create user:') }}</span>{{ L('登录 OPNsense 后台，进入', 'In OPNsense Web UI, go to') }} <code class="text-sky-300">System → Access → Users</code>, {{ L('点击右上角 + 新建用户（如 homeportal）。', 'click + to create a user (e.g. homeportal).') }}</p>
             <p><span class="font-semibold text-white">{{ L('2. 分配权限：', '2. Assign privileges:') }}</span>{{ L('在用户的 Effective Privileges 中点击编辑，勾选：', 'Under Effective Privileges, grant:') }}</p>
-            <ul class="list-disc pl-4 space-y-0.5 text-slate-400 font-mono text-[10px]">
+            <ul class="list-disc pl-4 space-y-0.5 text-zinc-400 font-mono text-[11px]">
               <li>Firewall: Automation: Destination NAT</li>
               <li>Firewall: Automation: Filter</li>
               <li>Firewall: Apply ({{ L('或 System: All', 'or System: All') }})</li>
             </ul>
             <p><span class="font-semibold text-white">{{ L('3. 生成密钥：', '3. Generate key:') }}</span>{{ L('保存后重新编辑该用户，滑到底部 API keys 点击 +，浏览器会下载 *_apikey.txt 文件。', 'Edit the user, scroll to API keys, click + to download *_apikey.txt.') }}</p>
             <p><span class="font-semibold text-white">{{ L('4. 填入与验证：', '4. Import & test:') }}</span>{{ L('点击上方「导入文件」直接选择该 .txt（或全选文本粘贴到 API Key 框），保存后点击「测试连通性」。', 'Click "Import File" above (or paste into API Key), save, and click "Test Connection".') }}</p>
-            <p class="text-slate-400">{{ L('提示：多拨/PPPoE 若外网出口不是默认 wan，可在 OPNsense Interfaces → Assignments 确认逻辑接口名（如 opt1）。', 'Tip: If WAN is not "wan" (e.g. PPPoE/multi-WAN), check the logical interface name under Interfaces → Assignments (such as opt1).') }}</p>
+            <p class="text-zinc-400">{{ L('提示：多拨/PPPoE 若外网出口不是默认 wan，可在 OPNsense Interfaces → Assignments 确认逻辑接口名（如 opt1）。', 'Tip: If WAN is not "wan" (e.g. PPPoE/multi-WAN), check the logical interface name under Interfaces → Assignments (such as opt1).') }}</p>
           </div>
         </details>
 
-        <div class="flex justify-end gap-2.5 border-t border-slate-800 pt-4">
-          <button type="button" @click="modalOpen = false" class="rounded-xl border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800">{{ L('取消', 'Cancel') }}</button>
-          <button type="submit" class="rounded-xl bg-sky-500 px-5 py-2 text-xs font-medium text-white hover:bg-sky-400">{{ L('保存路由器', 'Save Router') }}</button>
+        <div class="flex justify-end gap-2.5 border-t pt-4" style="border-color: var(--hl-border);">
+          <button type="button" @click="modalOpen = false" class="hl-btn hl-btn-secondary">{{ L('取消', 'Cancel') }}</button>
+          <button type="submit" class="hl-btn hl-btn-primary">{{ L('保存路由器', 'Save Router') }}</button>
         </div>
       </form>
     </BaseDialog>

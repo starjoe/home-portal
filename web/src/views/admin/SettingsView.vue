@@ -44,81 +44,107 @@ async function handleSave() {
 </script>
 
 <template>
-  <div class="space-y-6 max-w-3xl">
+  <div class="space-y-6 max-w-4xl">
     <div>
-      <h1 class="text-xl font-bold text-white">{{ L('全局系统设置', 'Global System Settings') }}</h1>
-      <p class="mt-1 text-xs text-slate-400">{{ L('配置家宽 DDNS 主域名、默认非标 HTTPS 端口、ACME 默认策略与管理面内网隔离规则', 'Configure DDNS domain, default WAN HTTPS port, ACME defaults, and admin LAN isolation') }}</p>
+      <h1 class="text-xl font-bold tracking-tight text-zinc-100">{{ L('全局系统设置', 'Global System Settings') }}</h1>
+      <p class="mt-1 text-[13px] text-zinc-400">{{ L('配置家宽 DDNS 主域名、默认非标 HTTPS 端口、ACME 默认策略与管理面内网隔离规则', 'Configure DDNS domain, default WAN HTTPS port, ACME defaults, and admin LAN isolation') }}</p>
     </div>
 
-    <div v-if="errMsg" role="alert" class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">{{ errMsg }}</div>
-    <div v-if="msg" role="status" class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">{{ msg }}</div>
+    <div v-if="errMsg" role="alert" class="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-[13px] text-rose-200">{{ errMsg }}</div>
+    <div v-if="msg" role="status" class="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-[13px] text-emerald-200">{{ msg }}</div>
 
-    <form @submit.prevent="handleSave" class="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 space-y-5">
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+    <form @submit.prevent="handleSave" class="space-y-5">
+      <!-- 基础与 DDNS 网络参数 -->
+      <section class="hl-card p-6 space-y-4">
         <div>
-          <label for="set-site-title" class="block text-xs text-slate-300 mb-1">{{ L('门户标题', 'Portal Title') }}</label>
-          <input id="set-site-title" v-model="form.site_title" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white" />
+          <h2 class="text-base font-semibold text-zinc-100">{{ L('基础与家宽网络参数', 'Portal & DDNS Network') }}</h2>
+          <p class="mt-0.5 text-xs text-zinc-400">{{ L('用于门户展示及服务编排时的默认外网域名与宿主机地址', 'Default DDNS domain, port, and host LAN IP used during service orchestration') }}</p>
         </div>
-        <div>
-          <label for="set-ddns" class="block text-xs text-slate-300 mb-1">{{ L('DDNS 主域名', 'DDNS Domain') }}</label>
-          <input id="set-ddns" v-model="form.ddns_domain" spellcheck="false" autocapitalize="none" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white" placeholder="home.example.com" />
-        </div>
-        <div>
-          <label for="set-wan-port" class="block text-xs text-slate-300 mb-1">{{ L('默认外网 HTTPS 端口', 'Default WAN HTTPS Port') }}</label>
-          <input id="set-wan-port" v-model.number="form.default_wan_https_port" type="number" min="1" max="65535" inputmode="numeric" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white" />
-        </div>
-        <div>
-          <label for="set-host-ip" class="block text-xs text-slate-300 mb-1">{{ L('宿主机（托管 Nginx）内网 IP', 'Host (Managed Nginx) LAN IP') }}</label>
-          <input id="set-host-ip" v-model="form.host_lan_ip" spellcheck="false" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white" placeholder="192.168.1.10" />
-        </div>
-      </div>
 
-      <div class="border-t border-slate-800 pt-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div>
-          <label for="set-acme-email" class="block text-xs text-slate-300 mb-1">{{ L('ACME 联系邮箱', 'ACME Email') }}</label>
-          <input id="set-acme-email" v-model="form.acme_email" type="email" autocomplete="email" spellcheck="false" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white" placeholder="admin@example.com" />
-        </div>
-        <div>
-          <label for="set-acme-ca" class="block text-xs text-slate-300 mb-1">{{ L('默认 ACME CA', 'Default ACME CA') }}</label>
-          <select id="set-acme-ca" v-model="form.acme_ca" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">
-            <option value="letsencrypt">Let's Encrypt</option>
-            <option value="letsencrypt_staging">Let's Encrypt Staging</option>
-            <option value="zerossl">ZeroSSL</option>
-          </select>
-        </div>
-        <div>
-          <label for="set-dns-cred" class="block text-xs text-slate-300 mb-1">{{ L('自动签发默认 DNS 凭证', 'Default Auto-Issue DNS Credential') }}</label>
-          <select id="set-dns-cred" v-model.number="form.default_dns_credential_id" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">
-            <option :value="0">{{ L('未指定', 'None') }}</option>
-            <option v-for="c in credentials" :key="c.id" :value="c.id">{{ c.name }}</option>
-          </select>
-        </div>
-      </div>
-
-      <div class="border-t border-slate-800 pt-4 space-y-3">
-        <div class="flex items-center justify-between">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label for="set-lan-only" class="text-xs font-semibold text-white cursor-pointer">{{ L('管理面内网隔离 (LAN Guard)', 'Admin LAN Isolation (LAN Guard)') }}</label>
-            <p class="text-[11px] text-slate-400">{{ L('开启后仅允许下方白名单网段访问 /api/admin/* 管理接口', 'When enabled, only allowlisted CIDRs below may access /api/admin/* endpoints') }}</p>
+            <label for="set-site-title" class="hl-label">{{ L('门户标题', 'Portal Title') }}</label>
+            <input id="set-site-title" v-model="form.site_title" class="hl-input" />
           </div>
-          <input id="set-lan-only" v-model="form.admin_lan_only" type="checkbox" class="h-4 w-4 rounded border-slate-600 bg-slate-950 text-sky-500" />
+          <div>
+            <label for="set-ddns" class="hl-label">{{ L('DDNS 主域名', 'DDNS Domain') }}</label>
+            <input id="set-ddns" v-model="form.ddns_domain" spellcheck="false" autocapitalize="none" class="hl-input font-mono text-[13px]" placeholder="home.example.com" />
+          </div>
+          <div>
+            <label for="set-wan-port" class="hl-label">{{ L('默认外网 HTTPS 端口', 'Default WAN HTTPS Port') }}</label>
+            <input id="set-wan-port" v-model.number="form.default_wan_https_port" type="number" min="1" max="65535" inputmode="numeric" class="hl-input tabular-nums" />
+          </div>
+          <div>
+            <label for="set-host-ip" class="hl-label">{{ L('宿主机（托管 Nginx）内网 IP', 'Host (Managed Nginx) LAN IP') }}</label>
+            <input id="set-host-ip" v-model="form.host_lan_ip" spellcheck="false" class="hl-input font-mono text-[13px]" placeholder="192.168.1.10" />
+          </div>
         </div>
-        <div>
-          <label for="set-cidrs" class="block text-xs text-slate-300 mb-1">{{ L('局域网 / 白名单 CIDR（逗号分隔）', 'LAN / Allowlist CIDRs (comma-separated)') }}</label>
-          <input id="set-cidrs" v-model="form.admin_allow_cidrs" spellcheck="false" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-mono text-white" />
-        </div>
-        <div class="w-48">
-          <label for="set-deny-status" class="block text-xs text-slate-300 mb-1">{{ L('外网访问拦截状态码', 'External Deny Status') }}</label>
-          <select id="set-deny-status" v-model.number="form.admin_deny_status" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">
-            <option :value="403">403 Forbidden</option>
-            <option :value="404">{{ L('404 Not Found（隐身模式）', '404 Not Found (Stealth)') }}</option>
-          </select>
-        </div>
-      </div>
+      </section>
 
-      <button type="submit" class="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-5 py-2 text-xs font-medium text-white hover:bg-sky-400">
-        <Save class="h-4 w-4" aria-hidden="true" /> {{ L('保存设置', 'Save Settings') }}
-      </button>
+      <!-- ACME 证书默认策略 -->
+      <section class="hl-card p-6 space-y-4">
+        <div>
+          <h2 class="text-base font-semibold text-zinc-100">{{ L('ACME 证书默认策略', 'ACME Certificate Defaults') }}</h2>
+          <p class="mt-0.5 text-xs text-zinc-400">{{ L('新增应用开启外网访问且未匹配现有证书时自动使用的签发参数', 'Default ACME parameters used when auto-issuing certificates for new services') }}</p>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label for="set-acme-email" class="hl-label">{{ L('ACME 联系邮箱', 'ACME Email') }}</label>
+            <input id="set-acme-email" v-model="form.acme_email" type="email" autocomplete="email" spellcheck="false" class="hl-input" placeholder="admin@example.com" />
+          </div>
+          <div>
+            <label for="set-acme-ca" class="hl-label">{{ L('默认 ACME CA', 'Default ACME CA') }}</label>
+            <select id="set-acme-ca" v-model="form.acme_ca" class="hl-select">
+              <option value="letsencrypt">Let's Encrypt</option>
+              <option value="letsencrypt_staging">Let's Encrypt Staging</option>
+              <option value="zerossl">ZeroSSL</option>
+            </select>
+          </div>
+          <div>
+            <label for="set-dns-cred" class="hl-label">{{ L('默认 DNS 凭证', 'Default DNS Credential') }}</label>
+            <select id="set-dns-cred" v-model.number="form.default_dns_credential_id" class="hl-select">
+              <option :value="0">{{ L('未指定', 'None') }}</option>
+              <option v-for="c in credentials" :key="c.id" :value="c.id">{{ c.name }}</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <!-- 管理面安全隔离 -->
+      <section class="hl-card p-6 space-y-4">
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <label for="set-lan-only" class="text-base font-semibold text-zinc-100 cursor-pointer">{{ L('管理面内网隔离 (LAN Guard)', 'Admin LAN Isolation (LAN Guard)') }}</label>
+            <p class="mt-0.5 text-xs text-zinc-400">{{ L('开启后仅允许下方白名单网段访问 /api/admin/* 管理接口', 'When enabled, only allowlisted CIDRs below may access /api/admin/* endpoints') }}</p>
+          </div>
+          <label class="relative inline-flex cursor-pointer items-center shrink-0">
+            <input id="set-lan-only" v-model="form.admin_lan_only" type="checkbox" class="peer sr-only" />
+            <div class="h-6 w-11 rounded-full bg-zinc-700 peer-checked:bg-sky-400 after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-transform after:duration-150 peer-checked:after:translate-x-5"></div>
+          </label>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 border-t border-white/[0.07] pt-4">
+          <div class="sm:col-span-2">
+            <label for="set-cidrs" class="hl-label">{{ L('局域网 / 白名单 CIDR（逗号分隔）', 'LAN / Allowlist CIDRs (comma-separated)') }}</label>
+            <input id="set-cidrs" v-model="form.admin_allow_cidrs" spellcheck="false" class="hl-input font-mono text-[13px]" />
+          </div>
+          <div>
+            <label for="set-deny-status" class="hl-label">{{ L('外网访问拦截状态码', 'External Deny Status') }}</label>
+            <select id="set-deny-status" v-model.number="form.admin_deny_status" class="hl-select">
+              <option :value="403">403 Forbidden</option>
+              <option :value="404">{{ L('404 Not Found（隐身模式）', '404 Not Found (Stealth)') }}</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <div class="flex justify-end">
+        <button type="submit" class="hl-btn hl-btn-primary px-6 py-2.5 text-sm">
+          <Save class="h-4 w-4" aria-hidden="true" />
+          <span>{{ L('保存设置', 'Save Settings') }}</span>
+        </button>
+      </div>
     </form>
   </div>
 </template>

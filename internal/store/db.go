@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS system_settings (
 	acme_email TEXT NOT NULL DEFAULT '',
 	acme_ca TEXT NOT NULL DEFAULT 'letsencrypt',
 	default_dns_credential_id INTEGER NOT NULL DEFAULT 0,
+	default_portal_nav_json TEXT NOT NULL DEFAULT '',
 	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -250,6 +251,9 @@ CREATE TABLE IF NOT EXISTS user_portal_prefs (
 	}
 	if err := s.ensureColumn(ctx, "services", "path_routes_json", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
 		return fmt.Errorf("升级 services 表 path_routes_json 字段失败: %w", err)
+	}
+	if err := s.ensureColumn(ctx, "system_settings", "default_portal_nav_json", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return fmt.Errorf("升级 system_settings 表 default_portal_nav_json 字段失败: %w", err)
 	}
 
 	adminLANOnly := true
