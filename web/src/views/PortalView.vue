@@ -599,7 +599,7 @@ const currentBingItem = computed(() => {
 const currentBingImageUrl = computed(() => currentBingItem.value?.image_url || '')
 
 function stepBingWallpaper(delta: -1 | 1) {
-  const maxIdx = Math.max(0, bingItems.value.length - 1 || 7)
+  const maxIdx = Math.max(0, bingItems.value.length - 1 || 14)
   const next = Math.min(maxIdx, Math.max(0, navState.wallpaper.bingIdx + delta))
   navState.wallpaper.bingIdx = next
 }

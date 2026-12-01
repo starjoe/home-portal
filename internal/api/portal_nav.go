@@ -215,8 +215,8 @@ func (h *PortalHandler) BingWallpapers(c *gin.Context) {
 // BingWallpaperImage 代理拉取并缓存必应每日一图高清图片
 func (h *PortalHandler) BingWallpaperImage(c *gin.Context) {
 	idx, err := strconv.Atoi(strings.TrimSpace(c.DefaultQuery("idx", "0")))
-	if err != nil || idx < 0 || idx > 7 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的壁纸索引 (0-7)"})
+	if err != nil || idx < 0 || idx > 14 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的壁纸索引 (0-14)"})
 		return
 	}
 
@@ -286,48 +286,29 @@ func (h *PortalHandler) BingWallpaperImage(c *gin.Context) {
 	c.Data(http.StatusOK, ct, data)
 }
 
-func (h *PortalHandler) ensureBingArchive(ctx context.Context, forceRefresh bool) ([]bingArchiveEntry, int64, time.Time, bool, error) {
-	now := time.Now()
-	h.bingMu.RLock()
-	hasCache := len(h.bingItems) > 0
-	cacheValid := hasCache && now.Before(h.bingExpiresAt)
-	inCooldown := forceRefresh && !h.bingLastForceAt.IsZero() && now.Sub(h.bingLastForceAt) < bingRefreshCooldown
-	if (inCooldown && cacheValid) || (!forceRefresh && cacheValid) {
-		out := make([]bingArchiveEntry, len(h.bingItems))
-		copy(out, h.bingItems)
-		rev := h.bingRevision
-		updatedAt := h.bingUpdatedAt
-		h.bingMu.RUnlock()
-		return out, rev, updatedAt, false, nil
-	}
-	h.bingMu.RUnlock()
-
-	base := strings.TrimRight(strings.TrimSpace(h.bingBaseURL), "/")
-	if base == "" {
-		base = "https://cn.bing.com"
-	}
-	apiURL := base + "/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=zh-CN"
+func (h *PortalHandler) fetchBingArchivePage(ctx context.Context, base string, offset int) ([]bingArchiveEntry, error) {
+	apiURL := fmt.Sprintf("%s/HPImageArchive.aspx?format=js&idx=%d&n=8&mkt=zh-CN", base, offset)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
-		return nil, 0, time.Time{}, false, err
+		return nil, err
 	}
 	req.Header.Set("User-Agent", portalProbeUserAgent)
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := h.httpClient.Do(req)
 	if err != nil {
-		return nil, 0, time.Time{}, false, fmt.Errorf("无法连接必应壁纸服务: %w", err)
+		return nil, fmt.Errorf("无法连接必应壁纸服务: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, 0, time.Time{}, false, fmt.Errorf("必应壁纸服务响应异常 (%d)", resp.StatusCode)
+		return nil, fmt.Errorf("必应壁纸服务响应异常 (%d)", resp.StatusCode)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
 	if err != nil {
-		return nil, 0, time.Time{}, false, err
+		return nil, err
 	}
 
 	var parsed struct {
@@ -340,10 +321,10 @@ func (h *PortalHandler) ensureBingArchive(ctx context.Context, forceRefresh bool
 		} `json:"images"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, 0, time.Time{}, false, fmt.Errorf("解析必应壁纸数据失败: %w", err)
+		return nil, fmt.Errorf("解析必应壁纸数据失败: %w", err)
 	}
 	if len(parsed.Images) == 0 {
-		return nil, 0, time.Time{}, false, errors.New("未获取到必应壁纸条目")
+		return nil, errors.New("未获取到必应壁纸条目")
 	}
 
 	entries := make([]bingArchiveEntry, 0, len(parsed.Images))
@@ -364,12 +345,66 @@ func (h *PortalHandler) ensureBingArchive(ctx context.Context, forceRefresh bool
 			RawURL:    strings.TrimSpace(img.URL),
 		})
 	}
+	return entries, nil
+}
+
+func (h *PortalHandler) ensureBingArchive(ctx context.Context, forceRefresh bool) ([]bingArchiveEntry, int64, time.Time, bool, error) {
+	now := time.Now()
+	h.bingMu.RLock()
+	hasCache := len(h.bingItems) > 0
+	cacheValid := hasCache && now.Before(h.bingExpiresAt)
+	inCooldown := forceRefresh && !h.bingLastForceAt.IsZero() && now.Sub(h.bingLastForceAt) < bingRefreshCooldown
+	if (inCooldown && cacheValid) || (!forceRefresh && cacheValid) {
+		out := make([]bingArchiveEntry, len(h.bingItems))
+		copy(out, h.bingItems)
+		rev := h.bingRevision
+		updatedAt := h.bingUpdatedAt
+		h.bingMu.RUnlock()
+		return out, rev, updatedAt, false, nil
+	}
+	h.bingMu.RUnlock()
+
+	base := strings.TrimRight(strings.TrimSpace(h.bingBaseURL), "/")
+	if base == "" {
+		base = "https://cn.bing.com"
+	}
+
+	page0, err := h.fetchBingArchivePage(ctx, base, 0)
+	if err != nil {
+		return nil, 0, time.Time{}, false, err
+	}
+
+	entries := make([]bingArchiveEntry, 0, 15)
+	seen := make(map[string]struct{}, 16)
+	appendUnique := func(batch []bingArchiveEntry) {
+		for _, item := range batch {
+			key := item.StartDate + "|" + item.URLBase + "|" + item.RawURL
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			item.Idx = len(entries)
+			entries = append(entries, item)
+			if len(entries) >= 15 {
+				return
+			}
+		}
+	}
+	appendUnique(page0)
+
+	// 尝试追加拉取第 2 页历史归档（offset=7），若失败或无新增则静默降级仅保留第 1 页
+	if len(entries) < 15 {
+		if page1, errPage1 := h.fetchBingArchivePage(ctx, base, 7); errPage1 == nil {
+			appendUnique(page1)
+		}
+	}
 
 	h.bingMu.Lock()
 	changed := !bingArchiveEqual(h.bingItems, entries)
 	if h.bingRevision == 0 {
 		h.bingRevision = 1
-	} else if forceRefresh || changed {
+	} else if changed {
+		// 仅当列表内容实际变化时才递增版本号并失效旧图缓存，避免无变化刷新导致已设壁纸重加载
 		h.bingRevision++
 		clear(h.bingImages)
 	}

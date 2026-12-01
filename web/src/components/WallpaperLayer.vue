@@ -20,6 +20,8 @@ const imageSrc = computed(() => {
     }
     case 'bing':
       return props.bingImageUrl || `/api/portal/wallpaper/bing/image?idx=${props.wallpaper.bingIdx}`
+    case 'online':
+      return props.wallpaper.onlineUrl || ''
     case 'url':
       return props.wallpaper.customUrl || ''
     case 'local':
@@ -29,7 +31,8 @@ const imageSrc = computed(() => {
   }
 })
 
-watch(imageSrc, () => {
+watch(imageSrc, (next, prev) => {
+  if (next === prev) return
   imgLoaded.value = false
   imgFailed.value = false
 })

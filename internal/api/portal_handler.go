@@ -21,18 +21,26 @@ type PortalHandler struct {
 	store            *store.Store
 	cfg              *config.Config
 	httpClient       *http.Client
-	publicHTTPClient *http.Client
-	bingBaseURL      string
-	cacheMu          sync.RWMutex
-	faviconCache     map[int64]cachedFavicon
-	previewCache     map[int64]cachedPreview
-	bingMu           sync.RWMutex
-	bingItems        []bingArchiveEntry
-	bingExpiresAt    time.Time
-	bingRevision     int64
-	bingUpdatedAt    time.Time
-	bingLastForceAt  time.Time
-	bingImages       map[int]cachedBingImage
+	publicHTTPClient      *http.Client
+	bingBaseURL           string
+	wallhavenBaseURL      string
+	wallhavenThumbBaseURL string
+	wallhavenFullBaseURL  string
+	picsumBaseURL         string
+	cacheMu               sync.RWMutex
+	faviconCache          map[int64]cachedFavicon
+	previewCache          map[int64]cachedPreview
+	bingMu                sync.RWMutex
+	bingItems             []bingArchiveEntry
+	bingExpiresAt         time.Time
+	bingRevision          int64
+	bingUpdatedAt         time.Time
+	bingLastForceAt       time.Time
+	bingImages            map[int]cachedBingImage
+	onlineWpMu            sync.RWMutex
+	onlineWpBatches       map[string]cachedOnlineWallpaperBatch
+	onlineWpImages        map[string]cachedBingImage
+	onlineWpLastPage      map[string]int
 	siteCacheMu      sync.RWMutex
 	siteFaviconCache map[string]cachedSiteFavicon
 	siteMetaCache    map[string]cachedSiteMeta
@@ -63,11 +71,18 @@ func NewPortalHandler(st *store.Store, cfg *config.Config) *PortalHandler {
 				return nil
 			},
 		},
-		publicHTTPClient: newPublicOnlyHTTPClient(),
-		bingBaseURL:      "https://cn.bing.com",
-		faviconCache:     make(map[int64]cachedFavicon),
-		previewCache:     make(map[int64]cachedPreview),
-		bingImages:       make(map[int]cachedBingImage),
+		publicHTTPClient:      newPublicOnlyHTTPClient(),
+		bingBaseURL:           "https://cn.bing.com",
+		wallhavenBaseURL:      "https://wallhaven.cc",
+		wallhavenThumbBaseURL: "https://th.wallhaven.cc",
+		wallhavenFullBaseURL:  "https://w.wallhaven.cc",
+		picsumBaseURL:         "https://picsum.photos",
+		faviconCache:          make(map[int64]cachedFavicon),
+		previewCache:          make(map[int64]cachedPreview),
+		bingImages:            make(map[int]cachedBingImage),
+		onlineWpBatches:       make(map[string]cachedOnlineWallpaperBatch),
+		onlineWpImages:        make(map[string]cachedBingImage),
+		onlineWpLastPage:      make(map[string]int),
 		siteFaviconCache: make(map[string]cachedSiteFavicon),
 		siteMetaCache:    make(map[string]cachedSiteMeta),
 		ipGeoCache:       make(map[string]cachedIPGeo),

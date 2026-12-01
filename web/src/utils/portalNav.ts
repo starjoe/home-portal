@@ -25,7 +25,8 @@ export interface SearchEngine {
   builtin?: boolean
 }
 
-export type WallpaperMode = 'none' | 'preset' | 'bing' | 'url' | 'local'
+export type WallpaperMode = 'none' | 'preset' | 'bing' | 'online' | 'url' | 'local'
+export type OnlineWallpaperSourceId = 'wallhaven' | 'picsum'
 export type TranslateProviderId = 'bing' | 'google' | 'deepl' | 'baidu' | 'none'
 
 export interface TranslateProvider {
@@ -68,10 +69,21 @@ export interface WallpaperConfig {
   mode: WallpaperMode
   presetId: string
   bingIdx: number
+  onlineUrl?: string
+  onlineTitle?: string
+  onlineSource?: OnlineWallpaperSourceId
   customUrl: string
   blur: number
   dim: number
   hasLocalBlob: boolean
+}
+
+export function normalizeOnlineWallpaperUrl(raw: string): string {
+  const trimmed = String(raw || '').trim()
+  if (trimmed.startsWith('/api/portal/wallpaper/online/image?')) {
+    return trimmed
+  }
+  return ''
 }
 
 export interface PortalNavState {
@@ -507,6 +519,9 @@ export function createDefaultWallpaper(): WallpaperConfig {
     mode: 'none',
     presetId: BUILTIN_WALLPAPERS[0].id,
     bingIdx: 0,
+    onlineUrl: '',
+    onlineTitle: '',
+    onlineSource: 'wallhaven',
     customUrl: '',
     blur: 0,
     dim: 32,
@@ -621,15 +636,21 @@ export function sanitizePortalNavState(raw: any): PortalNavState {
       : 'bing'
 
   const wpRaw = raw.wallpaper && typeof raw.wallpaper === 'object' ? raw.wallpaper : {}
-  const validModes: WallpaperMode[] = ['none', 'preset', 'bing', 'url', 'local']
-  const mode: WallpaperMode = validModes.includes(wpRaw.mode) ? wpRaw.mode : 'none'
+  const validModes: WallpaperMode[] = ['none', 'preset', 'bing', 'online', 'url', 'local']
+  let mode: WallpaperMode = validModes.includes(wpRaw.mode) ? wpRaw.mode : 'none'
   const presetId = BUILTIN_WALLPAPERS.some((p) => p.id === wpRaw.presetId)
     ? wpRaw.presetId
     : BUILTIN_WALLPAPERS[0].id
   const bingIdx =
-    typeof wpRaw.bingIdx === 'number' && wpRaw.bingIdx >= 0 && wpRaw.bingIdx <= 7
+    typeof wpRaw.bingIdx === 'number' && wpRaw.bingIdx >= 0 && wpRaw.bingIdx <= 14
       ? Math.trunc(wpRaw.bingIdx)
       : 0
+  const onlineUrl = normalizeOnlineWallpaperUrl(String(wpRaw.onlineUrl || ''))
+  const onlineTitle = typeof wpRaw.onlineTitle === 'string' ? wpRaw.onlineTitle.trim().slice(0, 80) : ''
+  const onlineSource: OnlineWallpaperSourceId = wpRaw.onlineSource === 'picsum' ? 'picsum' : 'wallhaven'
+  if (mode === 'online' && !onlineUrl) {
+    mode = 'none'
+  }
   const customUrl = normalizeHttpUrl(String(wpRaw.customUrl || '')) || ''
   const blur =
     typeof wpRaw.blur === 'number' && Number.isFinite(wpRaw.blur)
@@ -656,6 +677,9 @@ export function sanitizePortalNavState(raw: any): PortalNavState {
       mode,
       presetId,
       bingIdx,
+      onlineUrl,
+      onlineTitle,
+      onlineSource,
       customUrl,
       blur,
       dim,

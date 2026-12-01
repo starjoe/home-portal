@@ -474,7 +474,26 @@ func TestBingWallpapersForceRefreshAndImageCacheInvalidation(t *testing.T) {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
+			idxQ := r.URL.Query().Get("idx")
 			if p == 0 {
+				if idxQ == "7" {
+					_, _ = w.Write([]byte(`{
+						"images": [{
+							"startdate": "20261130",
+							"url": "/th?id=OHR.Day1_1920x1080.jpg",
+							"urlbase": "/th?id=OHR.Day1",
+							"copyright": "Day1 (© Bing)",
+							"title": "旧日壁纸"
+						},{
+							"startdate": "20261122",
+							"url": "/th?id=OHR.Older1_1920x1080.jpg",
+							"urlbase": "/th?id=OHR.Older1",
+							"copyright": "Older1 (© Bing)",
+							"title": "更早壁纸"
+						}]
+					}`))
+					return
+				}
 				_, _ = w.Write([]byte(`{
 					"images": [{
 						"startdate": "20261130",
@@ -482,6 +501,18 @@ func TestBingWallpapersForceRefreshAndImageCacheInvalidation(t *testing.T) {
 						"urlbase": "/th?id=OHR.Day1",
 						"copyright": "Day1 (© Bing)",
 						"title": "旧日壁纸"
+					}]
+				}`))
+				return
+			}
+			if idxQ == "7" {
+				_, _ = w.Write([]byte(`{
+					"images": [{
+						"startdate": "20261123",
+						"url": "/th?id=OHR.Older2_1920x1080.jpg",
+						"urlbase": "/th?id=OHR.Older2",
+						"copyright": "Older2 (© Bing)",
+						"title": "历史壁纸2"
 					}]
 				}`))
 				return
@@ -532,7 +563,7 @@ func TestBingWallpapersForceRefreshAndImageCacheInvalidation(t *testing.T) {
 		UpdatedAt string              `json:"updated_at"`
 	}
 
-	// 1. 首次请求命中上游，响应头 no-store，image_url 含版本号参数 v=
+	// 1. 首次请求命中上游（idx=0 与 idx=7 合并去重为 2 条），响应头 no-store，image_url 含版本号参数 v=
 	w1 := httptest.NewRecorder()
 	r.ServeHTTP(w1, httptest.NewRequest(http.MethodGet, "/api/portal/wallpaper/bing", nil))
 	if w1.Code != http.StatusOK || w1.Header().Get("Cache-Control") != "no-store" {
@@ -542,14 +573,14 @@ func TestBingWallpapersForceRefreshAndImageCacheInvalidation(t *testing.T) {
 	if err := json.Unmarshal(w1.Body.Bytes(), &resp1); err != nil {
 		t.Fatal(err)
 	}
-	if !resp1.Refreshed || resp1.Offline || len(resp1.Items) != 1 || resp1.Items[0].Title != "旧日壁纸" {
+	if !resp1.Refreshed || resp1.Offline || len(resp1.Items) != 2 || resp1.Items[0].Title != "旧日壁纸" || resp1.Items[1].Title != "更早壁纸" {
 		t.Fatalf("unexpected first response: %+v", resp1)
 	}
 	if !strings.Contains(resp1.Items[0].ImageURL, "&v=20261130-1") {
 		t.Fatalf("expected versioned image_url, got %q", resp1.Items[0].ImageURL)
 	}
-	if archiveHits.Load() != 1 {
-		t.Fatalf("expected 1 archive hit, got %d", archiveHits.Load())
+	if archiveHits.Load() != 2 {
+		t.Fatalf("expected 2 archive hits (idx=0 + idx=7), got %d", archiveHits.Load())
 	}
 
 	// 2. 再次无参请求命中缓存
@@ -557,7 +588,7 @@ func TestBingWallpapersForceRefreshAndImageCacheInvalidation(t *testing.T) {
 	r.ServeHTTP(w2, httptest.NewRequest(http.MethodGet, "/api/portal/wallpaper/bing", nil))
 	var resp2 listRespPayload
 	_ = json.Unmarshal(w2.Body.Bytes(), &resp2)
-	if resp2.Refreshed || archiveHits.Load() != 1 {
+	if resp2.Refreshed || archiveHits.Load() != 2 {
 		t.Fatalf("expected cached response without hitting upstream, got refreshed=%v hits=%d", resp2.Refreshed, archiveHits.Load())
 	}
 
@@ -571,15 +602,38 @@ func TestBingWallpapersForceRefreshAndImageCacheInvalidation(t *testing.T) {
 		t.Fatalf("expected 1 image hit, got %d", imageHits.Load())
 	}
 
-	// 4. 切换上游为第二天数据，带 refresh=1 强制刷新并失效旧图片缓存
+	// 4. 内容未变化时执行 refresh=1：请求了上游，但版本号不变且图片缓存不失效（不导致前端背景重载）
+	wSame := httptest.NewRecorder()
+	r.ServeHTTP(wSame, httptest.NewRequest(http.MethodGet, "/api/portal/wallpaper/bing?refresh=1", nil))
+	var respSame listRespPayload
+	if err := json.Unmarshal(wSame.Body.Bytes(), &respSame); err != nil {
+		t.Fatal(err)
+	}
+	if !respSame.Refreshed || archiveHits.Load() != 4 {
+		t.Fatalf("expected upstream check on refresh=1, got refreshed=%v hits=%d", respSame.Refreshed, archiveHits.Load())
+	}
+	if respSame.Items[0].ImageURL != resp1.Items[0].ImageURL {
+		t.Fatalf("expected image_url unchanged when archive unchanged, got %q vs %q", respSame.Items[0].ImageURL, resp1.Items[0].ImageURL)
+	}
+	wImgSame := httptest.NewRecorder()
+	r.ServeHTTP(wImgSame, httptest.NewRequest(http.MethodGet, respSame.Items[0].ImageURL, nil))
+	if wImgSame.Code != http.StatusOK || imageHits.Load() != 1 {
+		t.Fatalf("expected cached image hit after unchanged refresh, got code=%d imageHits=%d", wImgSame.Code, imageHits.Load())
+	}
+
+	// 5. 冷却期过后切换上游为第二天数据，带 refresh=1 强制刷新并失效旧图片缓存
+	portalH.bingMu.Lock()
+	portalH.bingLastForceAt = time.Now().Add(-10 * time.Second)
+	portalH.bingMu.Unlock()
 	phase.Store(1)
+
 	w3 := httptest.NewRecorder()
 	r.ServeHTTP(w3, httptest.NewRequest(http.MethodGet, "/api/portal/wallpaper/bing?refresh=1", nil))
 	var resp3 listRespPayload
 	if err := json.Unmarshal(w3.Body.Bytes(), &resp3); err != nil {
 		t.Fatal(err)
 	}
-	if !resp3.Refreshed || archiveHits.Load() != 2 || resp3.Items[0].Title != "今日新壁纸" {
+	if !resp3.Refreshed || archiveHits.Load() != 6 || resp3.Items[0].Title != "今日新壁纸" {
 		t.Fatalf("expected refreshed day2 response, got %+v hits=%d", resp3, archiveHits.Load())
 	}
 	if resp3.Items[0].ImageURL == resp1.Items[0].ImageURL || !strings.Contains(resp3.Items[0].ImageURL, "&v=20261201-2") {
@@ -595,16 +649,16 @@ func TestBingWallpapersForceRefreshAndImageCacheInvalidation(t *testing.T) {
 		t.Fatalf("expected 2 image hits, got %d", imageHits.Load())
 	}
 
-	// 5. 冷却期内立刻再次 refresh=1 应返回缓存，不打上游
+	// 6. 冷却期内立刻再次 refresh=1 应返回缓存，不打上游
 	wCooldown := httptest.NewRecorder()
 	r.ServeHTTP(wCooldown, httptest.NewRequest(http.MethodGet, "/api/portal/wallpaper/bing?refresh=1", nil))
 	var respCooldown listRespPayload
 	_ = json.Unmarshal(wCooldown.Body.Bytes(), &respCooldown)
-	if respCooldown.Refreshed || archiveHits.Load() != 2 {
+	if respCooldown.Refreshed || archiveHits.Load() != 6 {
 		t.Fatalf("expected cooldown cache hit, got refreshed=%v hits=%d", respCooldown.Refreshed, archiveHits.Load())
 	}
 
-	// 6. 冷却期过后上游故障，refresh=1 应优雅降级并保留旧缓存条目
+	// 7. 冷却期过后上游故障，refresh=1 应优雅降级并保留旧缓存条目
 	portalH.bingMu.Lock()
 	portalH.bingLastForceAt = time.Now().Add(-10 * time.Second)
 	portalH.bingMu.Unlock()
@@ -616,7 +670,7 @@ func TestBingWallpapersForceRefreshAndImageCacheInvalidation(t *testing.T) {
 	if err := json.Unmarshal(wErr.Body.Bytes(), &respErr); err != nil {
 		t.Fatal(err)
 	}
-	if wErr.Code != http.StatusOK || !respErr.Offline || respErr.Error == "" || len(respErr.Items) != 1 || respErr.Items[0].Title != "今日新壁纸" {
+	if wErr.Code != http.StatusOK || !respErr.Offline || respErr.Error == "" || len(respErr.Items) != 2 || respErr.Items[0].Title != "今日新壁纸" {
 		t.Fatalf("expected graceful fallback with cached items, got %+v", respErr)
 	}
 }

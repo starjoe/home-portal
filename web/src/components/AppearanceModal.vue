@@ -5,7 +5,7 @@ import {
   Trash2, AlertCircle, RefreshCw, LayoutGrid, Rows3, Monitor
 } from 'lucide-vue-next'
 import BaseDialog from '@/components/BaseDialog.vue'
-import { api, type BingWallpaperItem } from '@/api/client'
+import { api, type BingWallpaperItem, type OnlineWallpaperItem, type OnlineWallpaperSource } from '@/api/client'
 import {
   PORTAL_THEMES,
   getThemeLabel,
@@ -60,9 +60,26 @@ const emit = defineEmits<{
 
 const mainTab = ref<'theme' | 'wallpaper'>(props.initialTab)
 const wpSourceTab = ref<WallpaperMode>(props.wallpaper.mode)
+type CuratedWallpaperSource = 'bing' | OnlineWallpaperSource
+const curatedSource = ref<CuratedWallpaperSource>(
+  props.wallpaper.mode === 'online' ? (props.wallpaper.onlineSource || 'wallhaven') : 'bing'
+)
 const bingItems = ref<BingWallpaperItem[]>([])
+const bingPage = ref<0 | 1>(0)
 const bingLoading = ref(false)
 const bingOffline = ref(false)
+const onlineItems = ref<Record<OnlineWallpaperSource, OnlineWallpaperItem[]>>({
+  wallhaven: [],
+  picsum: [],
+})
+const onlineLoading = ref<Record<OnlineWallpaperSource, boolean>>({
+  wallhaven: false,
+  picsum: false,
+})
+const onlineOffline = ref<Record<OnlineWallpaperSource, boolean>>({
+  wallhaven: false,
+  picsum: false,
+})
 const bingRefreshHint = ref('')
 const bingRefreshIsError = ref(false)
 let bingHintTimer: ReturnType<typeof setTimeout> | null = null
@@ -96,6 +113,12 @@ watch(
     if (!isOpen) return
     mainTab.value = tab || 'theme'
     wpSourceTab.value = props.wallpaper.mode
+    if (props.wallpaper.mode === 'online') {
+      curatedSource.value = props.wallpaper.onlineSource || 'wallhaven'
+    } else if (props.wallpaper.mode === 'bing') {
+      curatedSource.value = 'bing'
+      bingPage.value = props.wallpaper.bingIdx >= 8 ? 1 : 0
+    }
     customUrlInput.value = props.wallpaper.customUrl || ''
     urlError.value = ''
     uploadError.value = ''
@@ -104,6 +127,9 @@ watch(
     bingRefreshIsError.value = false
     if (bingItems.value.length === 0) {
       void fetchBingList(false)
+    }
+    if (curatedSource.value !== 'bing' && onlineItems.value[curatedSource.value].length === 0) {
+      void fetchOnlineList(curatedSource.value, false)
     }
   }
 )
@@ -132,12 +158,48 @@ const opacityPresets = computed<{ label: string; value: number }[]>(() => [
 
 const wpTabs = computed<{ key: WallpaperMode; label: string; icon: any }[]>(() => [
   { key: 'none', label: L('主题默认', 'Theme Default'), icon: Sparkles },
-  { key: 'bing', label: L('必应每日一图', 'Bing Daily'), icon: Globe },
+  { key: 'bing', label: L('每日与精选', 'Daily & Picks'), icon: Globe },
   { key: 'preset', label: L('内置精选', 'Built-in'), icon: ImageIcon },
   { key: 'url', label: L('自定义与本地', 'Custom & Local'), icon: Upload },
 ])
 
+const isCuratedTab = computed(() => wpSourceTab.value === 'bing' || wpSourceTab.value === 'online')
 const isCustomOrLocalTab = computed(() => wpSourceTab.value === 'url' || wpSourceTab.value === 'local')
+
+const curatedSourceTabs = computed<{ key: CuratedWallpaperSource; label: string; hint: string }[]>(() => [
+  {
+    key: 'bing',
+    label: L('必应每日', 'Bing Daily'),
+    hint: L('来自 Bing 中国近 15 天每日精选（2 批切换，绝不干扰当前已设壁纸）', 'Last 15 days from Bing Daily (2 batches; never alters active wallpaper)'),
+  },
+  {
+    key: 'wallhaven',
+    label: L('Wallhaven 精选', 'Wallhaven Picks'),
+    hint: L('来自 Wallhaven 16:9 高清精选（每次换一批随机 8 张，选中后生效）', '16:9 HD picks from Wallhaven (8 random wallpapers per batch)'),
+  },
+  {
+    key: 'picsum',
+    label: L('Unsplash 摄影', 'Unsplash Photos'),
+    hint: L('来自 Unsplash / Picsum 高清摄影集（每次换一批随机 8 张，选中后生效）', 'Curated photography via Picsum (8 random wallpapers per batch)'),
+  },
+])
+
+const visibleBingItems = computed(() => {
+  if (bingItems.value.length <= 8) return bingItems.value
+  const start = bingPage.value === 1 ? 8 : 0
+  const sliced = bingItems.value.slice(start, start + 8)
+  return sliced.length > 0 ? sliced : bingItems.value.slice(0, 8)
+})
+
+const currentCuratedHint = computed(
+  () => curatedSourceTabs.value.find((t) => t.key === curatedSource.value)?.hint || ''
+)
+
+const isCurrentCuratedLoading = computed(() =>
+  curatedSource.value === 'bing'
+    ? bingLoading.value
+    : onlineLoading.value[curatedSource.value]
+)
 
 async function fetchBingList(force = false) {
   if (bingLoading.value) return
@@ -154,6 +216,9 @@ async function fetchBingList(force = false) {
     if (nextItems.length > 0) {
       bingItems.value = nextItems
       emit('bing-updated', nextItems)
+      if (bingPage.value === 1 && nextItems.length <= 8) {
+        bingPage.value = 0
+      }
     }
     if (res.offline) {
       if (bingItems.value.length > 0) {
@@ -171,9 +236,9 @@ async function fetchBingList(force = false) {
       if (force) {
         const nextSig = nextItems.map((i) => `${i.startdate}:${i.title}`).join('|')
         if (nextSig !== prevSig) {
-          setBingRefreshHint(L('已更新至最新壁纸', 'Updated to latest'))
+          setBingRefreshHint(L('已更新至最新列表', 'Updated to latest'))
         } else {
-          setBingRefreshHint(L('已是最新壁纸', 'Already up to date'))
+          setBingRefreshHint(L('已是最新列表', 'Already up to date'))
         }
       }
     }
@@ -187,6 +252,80 @@ async function fetchBingList(force = false) {
   } finally {
     bingLoading.value = false
   }
+}
+
+async function fetchOnlineList(source: OnlineWallpaperSource, force = false) {
+  if (onlineLoading.value[source]) return
+  onlineLoading.value[source] = true
+  if (force) {
+    clearRefreshHintTimer()
+    bingRefreshHint.value = ''
+    bingRefreshIsError.value = false
+  }
+  try {
+    const res = await api.portalDiscoverWallpapers({ source, refresh: force })
+    const nextItems = res.items || []
+    if (nextItems.length > 0) {
+      onlineItems.value[source] = nextItems
+    }
+    if (res.offline) {
+      if (onlineItems.value[source].length > 0) {
+        onlineOffline.value[source] = false
+        setBingRefreshHint(L('换一批失败，已保留当前列表', 'Failed to refresh; keeping current batch'), true)
+      } else {
+        onlineItems.value[source] = []
+        onlineOffline.value[source] = true
+      }
+    } else {
+      onlineOffline.value[source] = false
+      if (nextItems.length === 0) {
+        onlineItems.value[source] = []
+      } else if (force) {
+        setBingRefreshHint(L('已换新一批壁纸', 'Loaded a fresh batch'))
+      }
+    }
+  } catch {
+    if (force && onlineItems.value[source].length > 0) {
+      setBingRefreshHint(L('换一批失败，请稍后重试', 'Refresh failed, try again later'), true)
+    } else {
+      onlineItems.value[source] = []
+      onlineOffline.value[source] = true
+    }
+  } finally {
+    onlineLoading.value[source] = false
+  }
+}
+
+function selectCuratedSource(src: CuratedWallpaperSource) {
+  curatedSource.value = src
+  clearRefreshHintTimer()
+  bingRefreshHint.value = ''
+  bingRefreshIsError.value = false
+  if (src === 'bing') {
+    if (bingItems.value.length === 0) {
+      void fetchBingList(false)
+    }
+  } else if (onlineItems.value[src].length === 0) {
+    void fetchOnlineList(src, false)
+  }
+}
+
+async function handleCuratedRefresh() {
+  if (curatedSource.value !== 'bing') {
+    await fetchOnlineList(curatedSource.value, true)
+    return
+  }
+  if (bingItems.value.length > 8) {
+    if (bingPage.value === 0) {
+      bingPage.value = 1
+      setBingRefreshHint(L('已切换到第 2 批历史壁纸', 'Showing older batch'))
+    } else {
+      bingPage.value = 0
+      await fetchBingList(true)
+    }
+    return
+  }
+  await fetchBingList(true)
 }
 
 function patchWallpaper(patch: Partial<WallpaperConfig>) {
@@ -209,6 +348,16 @@ function selectPreset(id: string) {
 function selectBing(idx: number) {
   wpSourceTab.value = 'bing'
   patchWallpaper({ mode: 'bing', bingIdx: idx })
+}
+
+function selectOnlineWallpaper(item: OnlineWallpaperItem) {
+  wpSourceTab.value = 'online'
+  patchWallpaper({
+    mode: 'online',
+    onlineUrl: item.image_url,
+    onlineTitle: item.title,
+    onlineSource: item.source,
+  })
 }
 
 function applyCustomUrl() {
@@ -470,10 +619,10 @@ onUnmounted(() => {
             :key="tab.key"
             type="button"
             role="tab"
-            :aria-selected="tab.key === 'url' ? isCustomOrLocalTab : wpSourceTab === tab.key"
+            :aria-selected="tab.key === 'url' ? isCustomOrLocalTab : (tab.key === 'bing' ? isCuratedTab : wpSourceTab === tab.key)"
             @click="tab.key === 'none' ? selectModeNone() : (wpSourceTab = tab.key)"
             class="flex items-center justify-center gap-1.5 rounded-[10px] px-3 py-2 text-[13px] font-medium transition-[background-color,color] duration-150 cursor-pointer"
-            :style="(tab.key === 'url' ? isCustomOrLocalTab : wpSourceTab === tab.key)
+            :style="(tab.key === 'url' ? isCustomOrLocalTab : (tab.key === 'bing' ? isCuratedTab : wpSourceTab === tab.key))
               ? { backgroundColor: 'var(--hl-surface)', color: 'var(--hl-text)', boxShadow: '0 1px 2px rgba(0,0,0,0.16)' }
               : { color: 'var(--hl-text-secondary)' }"
           >
@@ -491,10 +640,23 @@ onUnmounted(() => {
           </p>
         </div>
 
-        <!-- 必应每日一图 -->
-        <div v-else-if="wpSourceTab === 'bing'" class="space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2 text-[13px]">
-            <span style="color: var(--hl-text-secondary);">{{ L('来自 Bing 中国每日精选壁纸（服务端自动代理与缓存）', 'Daily wallpapers from Bing (proxied & cached by server)') }}</span>
+        <!-- 每日与精选壁纸（必应每日 / Wallhaven / Unsplash） -->
+        <div v-else-if="isCuratedTab" class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                v-for="src in curatedSourceTabs"
+                :key="src.key"
+                type="button"
+                @click="selectCuratedSource(src.key)"
+                class="rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer"
+                :style="curatedSource === src.key
+                  ? { borderColor: 'var(--brand-accent)', backgroundColor: 'var(--brand-accent-soft)', color: 'var(--brand-accent)' }
+                  : { borderColor: 'var(--hl-border)', color: 'var(--hl-text-secondary)' }"
+              >
+                {{ src.label }}
+              </button>
+            </div>
             <div class="flex items-center gap-2.5">
               <span
                 v-if="bingRefreshHint"
@@ -505,62 +667,116 @@ onUnmounted(() => {
               </span>
               <button
                 type="button"
-                :disabled="bingLoading"
-                @click="fetchBingList(true)"
+                :disabled="isCurrentCuratedLoading"
+                @click="handleCuratedRefresh"
                 class="inline-flex items-center gap-1.5 text-[13px] font-medium hover:underline cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 style="color: var(--brand-accent);"
               >
-                <RefreshCw :class="['h-3.5 w-3.5', bingLoading ? 'animate-spin' : '']" aria-hidden="true" />
-                <span>{{ bingLoading ? L('刷新中...', 'Refreshing...') : L('刷新', 'Refresh') }}</span>
+                <RefreshCw :class="['h-3.5 w-3.5', isCurrentCuratedLoading ? 'animate-spin' : '']" aria-hidden="true" />
+                <span>{{ isCurrentCuratedLoading ? L('刷新中...', 'Refreshing...') : L('换一批', 'Next Batch') }}</span>
               </button>
             </div>
           </div>
 
-          <div v-if="bingLoading && bingItems.length === 0" class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div v-for="i in 4" :key="i" class="h-24 animate-pulse rounded-xl" style="background-color: var(--hl-surface-2);" />
-          </div>
+          <p class="text-xs" style="color: var(--hl-text-muted);">{{ currentCuratedHint }}</p>
 
-          <div v-else-if="bingOffline || bingItems.length === 0" class="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 flex items-start gap-2.5 text-[13px]" style="color: var(--hl-text);">
-            <AlertCircle class="h-4 w-4 shrink-0 mt-0.5 text-amber-400" aria-hidden="true" />
-            <div>
-              <p class="font-medium">{{ L('当前无法连接到必应壁纸服务', 'Unable to reach Bing Wallpaper service') }}</p>
-              <p class="mt-1 text-xs" style="color: var(--hl-text-secondary);">{{ L('如果服务器处于纯离线局域网环境，您可以改用「内置精选」离线壁纸或「自定义与本地」上传本地图片。', 'If the server is offline, try the "Built-in" presets or upload a local image under "Custom & Local".') }}</p>
+          <!-- 子来源 1: Bing 每日一图（近 15 天分 2 批） -->
+          <template v-if="curatedSource === 'bing'">
+            <div v-if="bingLoading && bingItems.length === 0" class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div v-for="i in 4" :key="i" class="h-24 animate-pulse rounded-xl" style="background-color: var(--hl-surface-2);" />
             </div>
-          </div>
 
-          <div v-else class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <button
-              v-for="item in bingItems"
-              :key="item.idx"
-              type="button"
-              @click="selectBing(item.idx)"
-              class="group relative overflow-hidden rounded-xl border text-left transition-[border-color,box-shadow] duration-150 cursor-pointer"
-              :style="wallpaper.mode === 'bing' && wallpaper.bingIdx === item.idx
-                ? { borderColor: 'var(--brand-accent)', boxShadow: '0 0 0 2px var(--brand-accent-soft)' }
-                : { borderColor: 'var(--hl-border)' }"
-            >
-              <div class="relative aspect-video w-full overflow-hidden" style="background-color: var(--hl-bg);">
-                <img
-                  :src="item.image_url"
-                  :alt="item.title"
-                  loading="lazy"
-                  fetchpriority="low"
-                  class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                />
-                <span
-                  v-if="wallpaper.mode === 'bing' && wallpaper.bingIdx === item.idx"
-                  class="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full text-white shadow"
-                  style="background-color: var(--brand-accent);"
-                >
-                  <Check class="h-3 w-3" aria-hidden="true" />
-                </span>
+            <div v-else-if="bingOffline || bingItems.length === 0" class="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 flex items-start gap-2.5 text-[13px]" style="color: var(--hl-text);">
+              <AlertCircle class="h-4 w-4 shrink-0 mt-0.5 text-amber-400" aria-hidden="true" />
+              <div>
+                <p class="font-medium">{{ L('当前无法连接到必应壁纸服务', 'Unable to reach Bing Wallpaper service') }}</p>
+                <p class="mt-1 text-xs" style="color: var(--hl-text-secondary);">{{ L('如果服务器处于纯离线局域网环境，您可以改用「内置精选」离线壁纸或「自定义与本地」上传本地图片。', 'If the server is offline, try the "Built-in" presets or upload a local image under "Custom & Local".') }}</p>
               </div>
-              <div class="px-2.5 py-2" style="background-color: var(--hl-surface-2);">
-                <div class="truncate text-xs font-medium" style="color: var(--hl-text);">{{ item.title }}</div>
-                <div class="text-[11px] tabular-nums" style="color: var(--hl-text-muted);">{{ item.idx === 0 ? (item.startdate ? `${L('今日', 'Today')} (${item.startdate})` : L('今日', 'Today')) : item.startdate }}</div>
+            </div>
+
+            <div v-else class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <button
+                v-for="item in visibleBingItems"
+                :key="item.idx"
+                type="button"
+                @click="selectBing(item.idx)"
+                class="group relative overflow-hidden rounded-xl border text-left transition-[border-color,box-shadow] duration-150 cursor-pointer"
+                :style="wallpaper.mode === 'bing' && wallpaper.bingIdx === item.idx
+                  ? { borderColor: 'var(--brand-accent)', boxShadow: '0 0 0 2px var(--brand-accent-soft)' }
+                  : { borderColor: 'var(--hl-border)' }"
+              >
+                <div class="relative aspect-video w-full overflow-hidden" style="background-color: var(--hl-bg);">
+                  <img
+                    :src="item.image_url"
+                    :alt="item.title"
+                    loading="lazy"
+                    fetchpriority="low"
+                    class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                  />
+                  <span
+                    v-if="wallpaper.mode === 'bing' && wallpaper.bingIdx === item.idx"
+                    class="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full text-white shadow"
+                    style="background-color: var(--brand-accent);"
+                  >
+                    <Check class="h-3 w-3" aria-hidden="true" />
+                  </span>
+                </div>
+                <div class="px-2.5 py-2" style="background-color: var(--hl-surface-2);">
+                  <div class="truncate text-xs font-medium" style="color: var(--hl-text);">{{ item.title }}</div>
+                  <div class="text-[11px] tabular-nums" style="color: var(--hl-text-muted);">{{ item.idx === 0 ? (item.startdate ? `${L('今日', 'Today')} (${item.startdate})` : L('今日', 'Today')) : item.startdate }}</div>
+                </div>
+              </button>
+            </div>
+          </template>
+
+          <!-- 子来源 2/3: Wallhaven 精选 / Unsplash 摄影 -->
+          <template v-else>
+            <div v-if="onlineLoading[curatedSource] && onlineItems[curatedSource].length === 0" class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div v-for="i in 4" :key="i" class="h-24 animate-pulse rounded-xl" style="background-color: var(--hl-surface-2);" />
+            </div>
+
+            <div v-else-if="onlineOffline[curatedSource] || onlineItems[curatedSource].length === 0" class="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 flex items-start gap-2.5 text-[13px]" style="color: var(--hl-text);">
+              <AlertCircle class="h-4 w-4 shrink-0 mt-0.5 text-amber-400" aria-hidden="true" />
+              <div>
+                <p class="font-medium">{{ L('暂时无法加载该在线壁纸源', 'Unable to load this wallpaper source') }}</p>
+                <p class="mt-1 text-xs" style="color: var(--hl-text-secondary);">{{ L('请检查服务器外网连通性，或切换至「必应每日」「内置精选」壁纸。', 'Check server network access or switch to "Bing Daily" or "Built-in" wallpapers.') }}</p>
               </div>
-            </button>
-          </div>
+            </div>
+
+            <div v-else class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <button
+                v-for="item in onlineItems[curatedSource]"
+                :key="item.id"
+                type="button"
+                @click="selectOnlineWallpaper(item)"
+                class="group relative overflow-hidden rounded-xl border text-left transition-[border-color,box-shadow] duration-150 cursor-pointer"
+                :style="wallpaper.mode === 'online' && wallpaper.onlineUrl === item.image_url
+                  ? { borderColor: 'var(--brand-accent)', boxShadow: '0 0 0 2px var(--brand-accent-soft)' }
+                  : { borderColor: 'var(--hl-border)' }"
+              >
+                <div class="relative aspect-video w-full overflow-hidden" style="background-color: var(--hl-bg);">
+                  <img
+                    :src="item.thumb_url"
+                    :alt="item.title"
+                    loading="lazy"
+                    fetchpriority="low"
+                    class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                  />
+                  <span
+                    v-if="wallpaper.mode === 'online' && wallpaper.onlineUrl === item.image_url"
+                    class="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full text-white shadow"
+                    style="background-color: var(--brand-accent);"
+                  >
+                    <Check class="h-3 w-3" aria-hidden="true" />
+                  </span>
+                </div>
+                <div class="px-2.5 py-2" style="background-color: var(--hl-surface-2);">
+                  <div class="truncate text-xs font-medium" style="color: var(--hl-text);">{{ item.title }}</div>
+                  <div class="text-[11px] tabular-nums" style="color: var(--hl-text-muted);">{{ item.subtitle }}</div>
+                </div>
+              </button>
+            </div>
+          </template>
         </div>
 
         <!-- 内置精选 -->

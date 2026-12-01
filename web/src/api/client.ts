@@ -83,6 +83,17 @@ export interface BingWallpaperItem {
   image_url: string
 }
 
+export type OnlineWallpaperSource = 'wallhaven' | 'picsum'
+
+export interface OnlineWallpaperItem {
+  id: string
+  source: OnlineWallpaperSource
+  title: string
+  subtitle: string
+  thumb_url: string
+  image_url: string
+}
+
 export interface SiteMetaResult {
   title: string
   description: string
@@ -588,6 +599,18 @@ export const api = {
       refreshed?: boolean
       updated_at?: string
     }>(`/api/portal/wallpaper/bing${suffix}`)
+  },
+  portalDiscoverWallpapers: (params: { source: OnlineWallpaperSource; refresh?: boolean }) => {
+    const q = new URLSearchParams({ source: params.source })
+    if (params.refresh) q.set('refresh', '1')
+    return request<{
+      items: OnlineWallpaperItem[]
+      source: OnlineWallpaperSource
+      offline?: boolean
+      error?: string
+      refreshed?: boolean
+      updated_at?: string
+    }>(`/api/portal/wallpaper/discover?${q.toString()}`)
   },
   portalSiteMeta: (url: string) => request<SiteMetaResult>(`/api/portal/site-meta?url=${encodeURIComponent(url)}`),
   getPortalPrefs: () => request<PersonalPrefsResponse>('/api/portal/prefs'),

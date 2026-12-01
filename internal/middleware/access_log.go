@@ -183,7 +183,7 @@ func (r *AccessLogRecorder) Middleware() gin.HandlerFunc {
 }
 
 func shouldSkipAccessLog(reqPath string) bool {
-	if reqPath == "/favicon.ico" || reqPath == "/robots.txt" || reqPath == "/api/public/lan-probe" || reqPath == "/api/portal/wallpaper/bing/image" {
+	if reqPath == "/favicon.ico" || reqPath == "/robots.txt" || reqPath == "/api/public/lan-probe" || reqPath == "/api/portal/wallpaper/bing/image" || reqPath == "/api/portal/wallpaper/online/image" {
 		return true
 	}
 	if strings.HasPrefix(reqPath, "/assets/") || strings.HasPrefix(reqPath, "/api/admin/access-logs") {

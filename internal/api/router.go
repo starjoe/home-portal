@@ -73,6 +73,8 @@ func NewRouter(
 		apiGroup.GET("/portal/services/:id/preview", portalH.ServicePreview)
 		apiGroup.GET("/portal/wallpaper/bing", portalH.BingWallpapers)
 		apiGroup.GET("/portal/wallpaper/bing/image", portalH.BingWallpaperImage)
+		apiGroup.GET("/portal/wallpaper/discover", portalH.DiscoverWallpapers)
+		apiGroup.GET("/portal/wallpaper/online/image", portalH.OnlineWallpaperImage)
 		apiGroup.GET("/portal/site-favicon", portalH.SiteFavicon)
 		apiGroup.GET("/portal/site-meta", portalH.SiteMeta)
 
