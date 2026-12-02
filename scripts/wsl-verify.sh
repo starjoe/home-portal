@@ -49,6 +49,16 @@ server {
     }
 }
 EOF
+  cat > "$TMP_NGX/conf.d/00_homelab_blacklist.conf" <<EOF
+# Managed by HomeLab Portal - Auto-Ban IP Blacklist (L7 HTTP/HTTPS)
+deny 203.0.113.10;
+deny 198.51.100.0/24;
+EOF
+  cat > "$TMP_NGX/stream.d/00_homelab_blacklist.conf" <<EOF
+# Managed by HomeLab Portal - Auto-Ban IP Blacklist (L4 Stream)
+deny 203.0.113.10;
+deny 198.51.100.0/24;
+EOF
   cat > "$TMP_NGX/stream.d/app_sample_l4.conf" <<EOF
 server {
     listen 25565;

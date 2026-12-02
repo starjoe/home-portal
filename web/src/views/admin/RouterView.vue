@@ -546,6 +546,8 @@ onMounted(loadAll)
               <li>Firewall: Automation: Destination NAT</li>
               <li>Firewall: Automation: Filter</li>
               <li>Firewall: Apply ({{ L('或 System: All', 'or System: All') }})</li>
+              <li>Firewall: Alias <span class="text-zinc-500">({{ L('启用自动拉黑路由器联动时需要', 'Required for Auto-Ban router sync') }})</span></li>
+              <li>Diagnostics: PF Table IP addresses <span class="text-zinc-500">({{ L('启用自动拉黑路由器联动时需要', 'Required for Auto-Ban router sync') }})</span></li>
             </ul>
             <p><span class="font-semibold text-white">{{ L('3. 生成密钥：', '3. Generate key:') }}</span>{{ L('保存后重新编辑该用户，滑到底部 API keys 点击 +，浏览器会下载 *_apikey.txt 文件。', 'Edit the user, scroll to API keys, click + to download *_apikey.txt.') }}</p>
             <p><span class="font-semibold text-white">{{ L('4. 填入与验证：', '4. Import & test:') }}</span>{{ L('点击上方「导入文件」直接选择该 .txt（或全选文本粘贴到 API Key 框），保存后点击「测试连通性」。', 'Click "Import File" above (or paste into API Key), save, and click "Test Connection".') }}</p>

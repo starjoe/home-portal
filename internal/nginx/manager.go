@@ -66,6 +66,8 @@ func (e *OSExecutor) run(ctx context.Context, args ...string) (string, error) {
 	return output, nil
 }
 
+const BlacklistFileName = "00_homelab_blacklist.conf"
+
 var (
 	managedAppFilePattern = regexp.MustCompile(`^app_(\d+)\.conf$`)
 	rawConfigNamePattern  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}\.conf$`)
@@ -305,7 +307,9 @@ func (m *Manager) ListConfigs() ([]ConfigFileInfo, error) {
 			}
 			var svcID int64
 			managed := false
-			if match := managedAppFilePattern.FindStringSubmatch(entry.Name()); len(match) == 2 {
+			if entry.Name() == BlacklistFileName {
+				managed = true
+			} else if match := managedAppFilePattern.FindStringSubmatch(entry.Name()); len(match) == 2 {
 				if parsed, pErr := strconv.ParseInt(match[1], 10, 64); pErr == nil && parsed > 0 {
 					svcID = parsed
 					managed = true
@@ -341,6 +345,9 @@ func (m *Manager) SaveRawConfig(ctx context.Context, layer, name, content string
 	cleanName, err := validateConfigFileName(name)
 	if err != nil {
 		return nil, err
+	}
+	if cleanName == BlacklistFileName {
+		return nil, errors.New("禁止手动修改自动拉黑托管文件 00_homelab_blacklist.conf（请前往「自动拉黑与防护」管理）")
 	}
 	if createOnly && strings.HasPrefix(cleanName, "app_") {
 		return nil, errors.New("自定义配置文件名不能以 app_ 开头（app_ 为应用编排保留前缀）")
@@ -420,6 +427,9 @@ func (m *Manager) DeleteRawConfig(ctx context.Context, layer, name string) error
 	cleanName, err := validateConfigFileName(name)
 	if err != nil {
 		return err
+	}
+	if cleanName == BlacklistFileName {
+		return errors.New("禁止直接删除自动拉黑托管文件 00_homelab_blacklist.conf（请前往「自动拉黑与防护」管理）")
 	}
 	if strings.HasPrefix(cleanName, "app_") {
 		return errors.New("禁止直接删除应用编排生成的 app_*.conf（请通过应用服务页面停用或删除对应应用）")

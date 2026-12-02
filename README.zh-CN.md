@@ -88,6 +88,7 @@ HOMELAB_NGINX_DRY_RUN=true ./bin/home-portal
    - `Firewall: Automation: Destination NAT`（对应 `d_nat` 接口）
    - `Firewall: Automation: Filter`（对应 `filter` 接口）
    - `Firewall: Apply`（或在部分版本中包含在上述 Automation/Firewall 权限中）
+   - 若开启 **「自动拉黑与防护 → OPNsense 路由器防线」**，还需额外勾选 `Firewall: Alias` 与 `Diagnostics: PF Table IP addresses`
 3. 再次编辑该用户，滑到页面最底部的 **API keys** 区域，点击 **+** 号；浏览器会自动下载一个 `<host>_<user>_apikey.txt` 文件（格式如下，**仅展示/下载这一次**）：
    ```ini
    key=你的API_Key

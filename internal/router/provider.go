@@ -4,11 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
 // ManagedRulePrefix 所有由本系统在路由器创建的规则都必须带此固定标识前缀，严禁触碰无此标识的手工规则
-const ManagedRulePrefix = "[HomePortal:managed:"
+const (
+	ManagedRulePrefix      = "[HomePortal:managed:"
+	ManagedBlacklistPrefix = "[HomePortal:managed:blacklist:"
+	DefaultBlacklistAlias  = "HomePortal_Blacklist"
+)
+
+var validAliasNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,31}$`)
 
 var (
 	ErrUnmanagedRule = errors.New("目标规则缺少 HomePortal 托管标识，已拒绝修改或删除")
@@ -64,6 +71,25 @@ type RouterProvider interface {
 	TestConnection(ctx context.Context) error
 }
 
+// BlacklistSyncReport 描述一次路由器黑名单全量对账结果
+type BlacklistSyncReport struct {
+	AliasName string `json:"alias_name"`
+	AliasUUID string `json:"alias_uuid"`
+	RuleUUID  string `json:"rule_uuid"`
+	Added     int    `json:"added"`
+	Removed   int    `json:"removed"`
+	Total     int    `json:"total"`
+}
+
+// BlacklistProvider 路由器防火墙动态黑名单可选扩展能力（目前由 OPNsense 实现）
+type BlacklistProvider interface {
+	EnsureBlacklistRule(ctx context.Context, aliasName, wanInterface string) (aliasUUID, ruleUUID string, err error)
+	AddBlacklistIP(ctx context.Context, aliasName, ip string) error
+	RemoveBlacklistIP(ctx context.Context, aliasName, ip string) error
+	ListBlacklistIPs(ctx context.Context, aliasName string) ([]string, error)
+	SyncBlacklistIPs(ctx context.Context, aliasName, wanInterface string, desiredIPs []string) (*BlacklistSyncReport, error)
+}
+
 // BuildManagedDescription 构造标准化托管规则描述标识
 func BuildManagedDescription(proto string, wanPort int) string {
 	return fmt.Sprintf("%sport:%s:%d] Auto-managed by HomeLab Portal", ManagedRulePrefix, strings.ToLower(proto), wanPort)
@@ -72,4 +98,35 @@ func BuildManagedDescription(proto string, wanPort int) string {
 // IsManagedDescription 检查描述是否携带本系统托管标识前缀
 func IsManagedDescription(desc string) bool {
 	return strings.HasPrefix(strings.TrimSpace(desc), ManagedRulePrefix)
+}
+
+// BuildManagedBlacklistAliasDesc 构造路由器托管黑名单 Alias 描述标识
+func BuildManagedBlacklistAliasDesc() string {
+	return ManagedBlacklistPrefix + "alias] Auto-managed IP Blacklist by HomeLab Portal"
+}
+
+// BuildManagedBlacklistRuleDesc 构造路由器托管黑名单拦截 Filter Rule 描述标识
+func BuildManagedBlacklistRuleDesc(iface string) string {
+	cleanIface := strings.ToLower(strings.TrimSpace(iface))
+	if cleanIface == "" {
+		cleanIface = "wan"
+	}
+	return fmt.Sprintf("%s%s] Auto-managed IP Blacklist Block by HomeLab Portal", ManagedBlacklistPrefix, cleanIface)
+}
+
+// IsManagedBlacklistDescription 检查描述是否属于 HomePortal 托管的黑名单 Alias/Filter 规则
+func IsManagedBlacklistDescription(desc string) bool {
+	return strings.HasPrefix(strings.TrimSpace(desc), ManagedBlacklistPrefix)
+}
+
+// ValidateAliasName 校验并规范化路由器防火墙 Alias 名称
+func ValidateAliasName(name string) (string, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return DefaultBlacklistAlias, nil
+	}
+	if !validAliasNamePattern.MatchString(trimmed) {
+		return "", fmt.Errorf("防火墙 Alias 名称 %q 不合法（必须以字母开头，仅允许字母、数字与下划线，最长 32 位）", name)
+	}
+	return trimmed, nil
 }

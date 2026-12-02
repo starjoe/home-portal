@@ -22,6 +22,7 @@ const router = createRouter({
         { path: 'router', name: 'admin-router', component: () => import('@/views/admin/RouterView.vue') },
         { path: 'nginx', name: 'admin-nginx', component: () => import('@/views/admin/NginxView.vue') },
         { path: 'security', name: 'admin-security', component: () => import('@/views/admin/UsersSecurityView.vue') },
+        { path: 'autoban', name: 'admin-autoban', component: () => import('@/views/admin/AutoBanView.vue') },
         { path: 'settings', name: 'admin-settings', component: () => import('@/views/admin/SettingsView.vue') },
         { path: 'backup', name: 'admin-backup', component: () => import('@/views/admin/BackupView.vue') },
         { path: 'access-logs', name: 'admin-access-logs', component: () => import('@/views/admin/AccessLogsView.vue') },

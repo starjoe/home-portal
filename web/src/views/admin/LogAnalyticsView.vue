@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { Activity, AlertTriangle, Clock, Globe, RefreshCw, ScrollText, Users, ArrowUpRight } from 'lucide-vue-next'
+import { Activity, AlertTriangle, Clock, Globe, RefreshCw, ScrollText, Users, ArrowUpRight, ShieldBan } from 'lucide-vue-next'
 import { api, type AccessLogAnalytics, type AccessLogRankingItem } from '@/api/client'
 import PaginationBar from '@/components/PaginationBar.vue'
+import { confirmAction } from '@/composables/useConfirm'
 import { L, formatDateTime, isEn } from '@/i18n'
 
 type RankDimension = 'hosts' | 'paths' | 'ips' | 'errors'
@@ -11,6 +12,7 @@ type RankDimension = 'hosts' | 'paths' | 'ips' | 'errors'
 const loading = ref(false)
 const rankLoading = ref(false)
 const errMsg = ref('')
+const noticeMsg = ref('')
 
 const filters = reactive({
   range: '24h' as '1h' | '24h' | '7d' | '30d',
@@ -213,6 +215,36 @@ function buildDrilldownQuery(item: AccessLogRankingItem) {
   return { path: '/admin/access-logs', query }
 }
 
+async function blockRankedIP(item: AccessLogRankingItem) {
+  if (!item.key || item.key === '-' || item.is_lan) return
+  const ok = await confirmAction({
+    title: L('拉黑活跃来源 IP', 'Block Client IP'),
+    message: L(
+      `确认将公网 IP ${item.key} 拉黑 24 小时并同步至防火墙吗？（时段内请求 ${item.requests} 次，异常 ${item.error_count} 次）`,
+      `Block public IP ${item.key} for 24 hours? (${item.requests} requests, ${item.error_count} errors)`
+    ),
+    confirmText: L('确认拉黑 (24h)', 'Block 24h'),
+    danger: true,
+  })
+  if (!ok) return
+  errMsg.value = ''
+  noticeMsg.value = ''
+  try {
+    await api.createManualBan({
+      ip: item.key,
+      duration_minutes: 1440,
+      reason_detail: L(
+        `从日志分析排行手动拉黑（请求 ${item.requests} 次，异常 ${item.error_count} 次）`,
+        `Blocked from log analytics (${item.requests} reqs, ${item.error_count} errors)`
+      ),
+      source: 'analytics',
+    })
+    noticeMsg.value = L(`已拉黑 ${item.key} (24 小时) 并同步生效`, `Blocked ${item.key} for 24 hours`)
+  } catch (e: any) {
+    errMsg.value = e?.message || L('拉黑 IP 失败', 'Failed to block IP')
+  }
+}
+
 onMounted(reloadAll)
 </script>
 
@@ -266,6 +298,9 @@ onMounted(reloadAll)
       </div>
     </div>
 
+    <div v-if="noticeMsg" role="status" class="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-[13px] text-emerald-200">
+      {{ noticeMsg }}
+    </div>
     <div v-if="errMsg" role="alert" class="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-[13px] text-rose-200">
       {{ errMsg }}
     </div>
@@ -552,10 +587,21 @@ onMounted(reloadAll)
                 {{ formatDateTime(item.last_seen) }}
               </td>
               <td class="whitespace-nowrap text-right">
-                <RouterLink :to="buildDrilldownQuery(item)" class="inline-flex items-center gap-1 text-xs font-medium text-sky-400 hover:text-sky-300">
-                  <span>{{ L('查看日志', 'Logs') }}</span>
-                  <ArrowUpRight class="h-3.5 w-3.5" aria-hidden="true" />
-                </RouterLink>
+                <div class="inline-flex items-center gap-3">
+                  <button
+                    v-if="activeTab === 'ips' && !item.is_lan && item.key && item.key !== '-'"
+                    type="button"
+                    @click="blockRankedIP(item)"
+                    class="inline-flex items-center gap-1 text-xs font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
+                  >
+                    <ShieldBan class="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{{ L('拉黑', 'Block') }}</span>
+                  </button>
+                  <RouterLink :to="buildDrilldownQuery(item)" class="inline-flex items-center gap-1 text-xs font-medium text-sky-400 hover:text-sky-300">
+                    <span>{{ L('查看日志', 'Logs') }}</span>
+                    <ArrowUpRight class="h-3.5 w-3.5" aria-hidden="true" />
+                  </RouterLink>
+                </div>
               </td>
             </tr>
           </tbody>

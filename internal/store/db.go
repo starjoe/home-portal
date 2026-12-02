@@ -319,6 +319,62 @@ CREATE TABLE IF NOT EXISTS access_log_cursors (
 	file_size INTEGER NOT NULL DEFAULT 0,
 	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS auto_ban_policies (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	enabled INTEGER NOT NULL DEFAULT 1,
+	enforce_portal INTEGER NOT NULL DEFAULT 1,
+	enforce_nginx INTEGER NOT NULL DEFAULT 1,
+	enforce_router INTEGER NOT NULL DEFAULT 0,
+	router_id INTEGER NOT NULL DEFAULT 0,
+	router_alias_name TEXT NOT NULL DEFAULT 'HomePortal_Blacklist',
+	protect_lan INTEGER NOT NULL DEFAULT 1,
+	whitelist_cidrs TEXT NOT NULL DEFAULT '',
+	default_ban_minutes INTEGER NOT NULL DEFAULT 60,
+	escalation_enabled INTEGER NOT NULL DEFAULT 1,
+	auth_brute_enabled INTEGER NOT NULL DEFAULT 1,
+	auth_brute_window_sec INTEGER NOT NULL DEFAULT 300,
+	auth_brute_threshold INTEGER NOT NULL DEFAULT 8,
+	auth_brute_ban_minutes INTEGER NOT NULL DEFAULT 60,
+	admin_probe_enabled INTEGER NOT NULL DEFAULT 1,
+	admin_probe_window_sec INTEGER NOT NULL DEFAULT 300,
+	admin_probe_threshold INTEGER NOT NULL DEFAULT 5,
+	admin_probe_ban_minutes INTEGER NOT NULL DEFAULT 180,
+	vuln_scan_enabled INTEGER NOT NULL DEFAULT 1,
+	vuln_scan_window_sec INTEGER NOT NULL DEFAULT 300,
+	vuln_scan_threshold INTEGER NOT NULL DEFAULT 5,
+	vuln_scan_ban_minutes INTEGER NOT NULL DEFAULT 720,
+	vuln_scan_patterns TEXT NOT NULL DEFAULT '',
+	error_burst_enabled INTEGER NOT NULL DEFAULT 1,
+	error_burst_window_sec INTEGER NOT NULL DEFAULT 60,
+	error_burst_threshold INTEGER NOT NULL DEFAULT 40,
+	error_burst_ban_minutes INTEGER NOT NULL DEFAULT 60,
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS banned_ips (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	ip TEXT NOT NULL UNIQUE,
+	status TEXT NOT NULL DEFAULT 'active',
+	reason_type TEXT NOT NULL DEFAULT 'manual',
+	reason_detail TEXT NOT NULL DEFAULT '',
+	source TEXT NOT NULL DEFAULT 'portal',
+	trigger_count INTEGER NOT NULL DEFAULT 1,
+	offense_count INTEGER NOT NULL DEFAULT 1,
+	sample_path TEXT NOT NULL DEFAULT '',
+	permanent INTEGER NOT NULL DEFAULT 0,
+	expires_at DATETIME,
+	banned_by TEXT NOT NULL DEFAULT 'system',
+	nginx_synced INTEGER NOT NULL DEFAULT 0,
+	router_synced INTEGER NOT NULL DEFAULT 0,
+	router_sync_error TEXT NOT NULL DEFAULT '',
+	unbanned_at DATETIME,
+	unbanned_by TEXT NOT NULL DEFAULT '',
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_banned_ips_status_expires ON banned_ips(status, expires_at);
+CREATE INDEX IF NOT EXISTS idx_banned_ips_updated ON banned_ips(updated_at DESC);
 `
 	if _, err := s.db.ExecContext(ctx, ddl); err != nil {
 		return fmt.Errorf("执行数据库迁移失败: %w", err)
@@ -396,6 +452,27 @@ INSERT OR IGNORE INTO system_settings (
 `, boolToInt(adminLANOnly), allowCIDRs, denyStatus)
 	if err != nil {
 		return fmt.Errorf("初始化默认系统设置失败: %w", err)
+	}
+
+	_, err = s.db.ExecContext(ctx, `
+INSERT OR IGNORE INTO auto_ban_policies (
+	id, enabled, enforce_portal, enforce_nginx, enforce_router, router_id, router_alias_name,
+	protect_lan, whitelist_cidrs, default_ban_minutes, escalation_enabled,
+	auth_brute_enabled, auth_brute_window_sec, auth_brute_threshold, auth_brute_ban_minutes,
+	admin_probe_enabled, admin_probe_window_sec, admin_probe_threshold, admin_probe_ban_minutes,
+	vuln_scan_enabled, vuln_scan_window_sec, vuln_scan_threshold, vuln_scan_ban_minutes, vuln_scan_patterns,
+	error_burst_enabled, error_burst_window_sec, error_burst_threshold, error_burst_ban_minutes
+) VALUES (
+	1, 1, 1, 1, 0, 0, 'HomePortal_Blacklist',
+	1, '', 60, 1,
+	1, 300, 8, 60,
+	1, 300, 5, 180,
+	1, 300, 5, 720, ?,
+	1, 60, 40, 60
+);
+`, "/.env,/wp-login.php,/wp-admin,/xmlrpc.php,/phpmyadmin,/pma,/adminer,/.git/,/.svn/,/.ds_store,/cgi-bin/,/actuator,/solr/,/vendor/phpunit,/boaform/,/eval-stdin.php,/config.php,/backup.sql,/etc/passwd,..%2f,../")
+	if err != nil {
+		return fmt.Errorf("初始化默认自动拉黑策略失败: %w", err)
 	}
 	return nil
 }

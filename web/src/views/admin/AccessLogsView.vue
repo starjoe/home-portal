@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { Search, RefreshCw, Trash2, BarChart3, RotateCcw, Eye } from 'lucide-vue-next'
+import { Search, RefreshCw, Trash2, BarChart3, RotateCcw, Eye, ShieldBan } from 'lucide-vue-next'
 import { api, type AccessLog } from '@/api/client'
 import PaginationBar from '@/components/PaginationBar.vue'
 import BaseDialog from '@/components/BaseDialog.vue'
@@ -109,6 +109,35 @@ function filterByIP(ip: string) {
   filter.client_ip = ip
   filter.page = 1
   loadLogs()
+}
+
+async function blockSelectedLogIP(log: AccessLog) {
+  if (!log.client_ip || log.is_lan) return
+  const ok = await confirmAction({
+    title: L('拉黑来源 IP', 'Block Client IP'),
+    message: L(
+      `确认将公网来源 IP ${log.client_ip} 拉黑 24 小时并同步至防火墙吗？（访问路径：${log.path}）`,
+      `Block public IP ${log.client_ip} for 24 hours? (Path: ${log.path})`
+    ),
+    confirmText: L('确认拉黑 (24h)', 'Block 24h'),
+    danger: true,
+  })
+  if (!ok) return
+  errMsg.value = ''
+  noticeMsg.value = ''
+  try {
+    await api.createManualBan({
+      ip: log.client_ip,
+      duration_minutes: 1440,
+      reason_detail: L(`从访问日志手动拉黑 (${log.method} ${log.path})`, `Blocked from access logs (${log.method} ${log.path})`),
+      sample_path: log.path,
+      source: log.source || 'manual',
+    })
+    selectedLog.value = null
+    noticeMsg.value = L(`已拉黑 ${log.client_ip} (24 小时) 并同步生效`, `Blocked ${log.client_ip} for 24 hours`)
+  } catch (e: any) {
+    errMsg.value = e?.message || L('拉黑 IP 失败', 'Failed to block IP')
+  }
 }
 
 async function handleClearOld() {
@@ -449,6 +478,15 @@ onMounted(() => {
         </div>
 
         <div class="flex justify-end gap-2 pt-2">
+          <button
+            v-if="selectedLog.client_ip && !selectedLog.is_lan"
+            type="button"
+            @click="blockSelectedLogIP(selectedLog)"
+            class="hl-btn hl-btn-danger"
+          >
+            <ShieldBan class="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{{ L('拉黑此 IP', 'Block IP') }}</span>
+          </button>
           <button
             v-if="selectedLog.client_ip"
             type="button"

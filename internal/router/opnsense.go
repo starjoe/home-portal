@@ -194,7 +194,7 @@ func (p *OPNsenseProvider) ListManagedRules(ctx context.Context) ([]RemoteRule, 
 	}
 	for _, r := range filterRows {
 		desc := lookupField(r, "description", "descr")
-		if !IsManagedDescription(desc) {
+		if !IsManagedDescription(desc) || IsManagedBlacklistDescription(desc) {
 			continue
 		}
 		dstPortText := lookupField(r, "destination_port", "destination.port", "dstport")
@@ -233,6 +233,267 @@ func (p *OPNsenseProvider) ApplyChanges(ctx context.Context) error {
 func (p *OPNsenseProvider) TestConnection(ctx context.Context) error {
 	_, err := p.searchRules(ctx, "/api/firewall/d_nat/search_rule?rowCount=1&current=1")
 	return err
+}
+
+// EnsureBlacklistRule 确保 OPNsense 侧已创建托管 External Alias 与顶部快速阻断 Filter Rule
+func (p *OPNsenseProvider) EnsureBlacklistRule(ctx context.Context, aliasName, wanInterface string) (string, string, error) {
+	cleanAlias, err := ValidateAliasName(aliasName)
+	if err != nil {
+		return "", "", err
+	}
+	iface := strings.TrimSpace(wanInterface)
+	if iface == "" {
+		iface = p.wanInterface
+	}
+	if iface == "" {
+		iface = "wan"
+	}
+
+	aliasUUID, createdAlias, err := p.ensureBlacklistAlias(ctx, cleanAlias)
+	if err != nil {
+		return "", "", err
+	}
+
+	ruleUUID, createdRule, err := p.ensureBlacklistFilterRule(ctx, cleanAlias, iface)
+	if err != nil {
+		return aliasUUID, "", err
+	}
+
+	if createdAlias {
+		if err := p.reconfigureAliases(ctx); err != nil {
+			return aliasUUID, ruleUUID, err
+		}
+	}
+	if createdRule {
+		if err := p.ApplyChanges(ctx); err != nil {
+			return aliasUUID, ruleUUID, fmt.Errorf("应用 OPNsense 黑名单阻断规则失败: %w", err)
+		}
+	}
+	return aliasUUID, ruleUUID, nil
+}
+
+func (p *OPNsenseProvider) ensureBlacklistAlias(ctx context.Context, aliasName string) (string, bool, error) {
+	rows, err := p.searchRules(ctx, "/api/firewall/alias/search_item?rowCount=500&current=1")
+	if err != nil {
+		return "", false, wrapOPNsenseBlacklistPermErr("查询 OPNsense Alias 列表失败", err)
+	}
+	for _, r := range rows {
+		name := lookupField(r, "name")
+		if strings.EqualFold(name, aliasName) {
+			return lookupField(r, "uuid"), false, nil
+		}
+	}
+
+	payload := map[string]any{
+		"alias": map[string]any{
+			"enabled":     "1",
+			"name":        aliasName,
+			"type":        "external",
+			"proto":       "",
+			"counters":    "1",
+			"description": BuildManagedBlacklistAliasDesc(),
+		},
+	}
+	uuid, err := p.addRule(ctx, "/api/firewall/alias/add_item", payload)
+	if err != nil {
+		return "", false, wrapOPNsenseBlacklistPermErr("创建 OPNsense 黑名单 Alias 失败", err)
+	}
+	return uuid, true, nil
+}
+
+func (p *OPNsenseProvider) ensureBlacklistFilterRule(ctx context.Context, aliasName, iface string) (string, bool, error) {
+	rows, err := p.searchRules(ctx, "/api/firewall/filter/search_rule?rowCount=500&current=1")
+	if err != nil {
+		return "", false, wrapOPNsenseBlacklistPermErr("查询 OPNsense 防火墙 Filter 规则失败", err)
+	}
+	for _, r := range rows {
+		desc := lookupField(r, "description", "descr")
+		src := lookupField(r, "source_net", "source.network", "src")
+		if IsManagedBlacklistDescription(desc) || strings.EqualFold(src, aliasName) {
+			return lookupField(r, "uuid"), false, nil
+		}
+	}
+
+	buildPayload := func(ipProto string) map[string]any {
+		return map[string]any{
+			"rule": map[string]any{
+				"enabled":         "1",
+				"sequence":        "1",
+				"action":          "block",
+				"quick":           "1",
+				"interface":       iface,
+				"direction":       "in",
+				"ipprotocol":      ipProto,
+				"protocol":        "any",
+				"source_net":      aliasName,
+				"destination_net": "any",
+				"description":     BuildManagedBlacklistRuleDesc(iface),
+			},
+		}
+	}
+
+	uuid, err := p.addRule(ctx, "/api/firewall/filter/add_rule", buildPayload("inet46"))
+	if err != nil {
+		// 部分 OPNsense 版本或配置仅允许 inet/inet6，自动降级尝试 inet
+		uuid2, err2 := p.addRule(ctx, "/api/firewall/filter/add_rule", buildPayload("inet"))
+		if err2 != nil {
+			return "", false, wrapOPNsenseBlacklistPermErr("创建 OPNsense 黑名单阻断规则失败", err)
+		}
+		uuid = uuid2
+	}
+	return uuid, true, nil
+}
+
+func (p *OPNsenseProvider) reconfigureAliases(ctx context.Context) error {
+	status, body, err := p.doJSON(ctx, http.MethodPost, "/api/firewall/alias/reconfigure", map[string]any{})
+	if err != nil {
+		return wrapOPNsenseBlacklistPermErr("生效 OPNsense Alias 配置失败", err)
+	}
+	if status >= 400 {
+		return wrapOPNsenseBlacklistPermErr("生效 OPNsense Alias 配置失败", fmt.Errorf("HTTP %d: %s", status, strings.TrimSpace(string(body))))
+	}
+	return nil
+}
+
+// AddBlacklistIP 向 OPNsense PF 运行时 Alias Table 实时写入拉黑 IP/CIDR
+func (p *OPNsenseProvider) AddBlacklistIP(ctx context.Context, aliasName, ip string) error {
+	cleanAlias, err := ValidateAliasName(aliasName)
+	if err != nil {
+		return err
+	}
+	target := strings.TrimSpace(ip)
+	if target == "" {
+		return fmt.Errorf("拉黑 IP 不能为空")
+	}
+	status, body, err := p.doJSON(ctx, http.MethodPost, "/api/firewall/alias_util/add/"+cleanAlias, map[string]any{
+		"address": target,
+	})
+	if err != nil {
+		return wrapOPNsenseBlacklistPermErr("向 OPNsense 黑名单表写入 IP 失败", err)
+	}
+	if status >= 400 {
+		return wrapOPNsenseBlacklistPermErr("向 OPNsense 黑名单表写入 IP 失败", fmt.Errorf("HTTP %d: %s", status, strings.TrimSpace(string(body))))
+	}
+	return nil
+}
+
+// RemoveBlacklistIP 从 OPNsense PF 运行时 Alias Table 实时移除指定 IP/CIDR
+func (p *OPNsenseProvider) RemoveBlacklistIP(ctx context.Context, aliasName, ip string) error {
+	cleanAlias, err := ValidateAliasName(aliasName)
+	if err != nil {
+		return err
+	}
+	target := strings.TrimSpace(ip)
+	if target == "" {
+		return nil
+	}
+	status, body, err := p.doJSON(ctx, http.MethodPost, "/api/firewall/alias_util/delete/"+cleanAlias, map[string]any{
+		"address": target,
+	})
+	if err != nil {
+		return wrapOPNsenseBlacklistPermErr("从 OPNsense 黑名单表移除 IP 失败", err)
+	}
+	if status >= 400 {
+		return wrapOPNsenseBlacklistPermErr("从 OPNsense 黑名单表移除 IP 失败", fmt.Errorf("HTTP %d: %s", status, strings.TrimSpace(string(body))))
+	}
+	return nil
+}
+
+// ListBlacklistIPs 查询 OPNsense PF 运行时 Alias Table 当前生效的 IP/CIDR 列表
+func (p *OPNsenseProvider) ListBlacklistIPs(ctx context.Context, aliasName string) ([]string, error) {
+	cleanAlias, err := ValidateAliasName(aliasName)
+	if err != nil {
+		return nil, err
+	}
+	status, body, err := p.doJSON(ctx, http.MethodGet, "/api/firewall/alias_util/list/"+cleanAlias+"?rowCount=5000&current=1", nil)
+	if err != nil {
+		return nil, wrapOPNsenseBlacklistPermErr("查询 OPNsense 黑名单表失败", err)
+	}
+	if status >= 400 {
+		return nil, wrapOPNsenseBlacklistPermErr("查询 OPNsense 黑名单表失败", fmt.Errorf("HTTP %d: %s", status, strings.TrimSpace(string(body))))
+	}
+	var resp struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("解析 OPNsense 黑名单表响应失败: %w", err)
+	}
+	out := make([]string, 0, len(resp.Rows))
+	for _, r := range resp.Rows {
+		ipStr := lookupField(r, "ip", "address")
+		if ipStr != "" {
+			out = append(out, ipStr)
+		}
+	}
+	return out, nil
+}
+
+// SyncBlacklistIPs 确保规则存在并对 OPNsense Alias Table 执行差集全量对账
+func (p *OPNsenseProvider) SyncBlacklistIPs(ctx context.Context, aliasName, wanInterface string, desiredIPs []string) (*BlacklistSyncReport, error) {
+	cleanAlias, err := ValidateAliasName(aliasName)
+	if err != nil {
+		return nil, err
+	}
+	aliasUUID, ruleUUID, err := p.EnsureBlacklistRule(ctx, cleanAlias, wanInterface)
+	if err != nil {
+		return nil, err
+	}
+
+	remoteIPs, err := p.ListBlacklistIPs(ctx, cleanAlias)
+	if err != nil {
+		return nil, err
+	}
+
+	desiredSet := make(map[string]struct{}, len(desiredIPs))
+	for _, ip := range desiredIPs {
+		trimmed := strings.TrimSpace(ip)
+		if trimmed != "" {
+			desiredSet[trimmed] = struct{}{}
+		}
+	}
+	remoteSet := make(map[string]struct{}, len(remoteIPs))
+	for _, ip := range remoteIPs {
+		trimmed := strings.TrimSpace(ip)
+		if trimmed != "" {
+			remoteSet[trimmed] = struct{}{}
+		}
+	}
+
+	report := &BlacklistSyncReport{
+		AliasName: cleanAlias,
+		AliasUUID: aliasUUID,
+		RuleUUID:  ruleUUID,
+		Total:     len(desiredSet),
+	}
+
+	for ip := range desiredSet {
+		if _, exists := remoteSet[ip]; !exists {
+			if err := p.AddBlacklistIP(ctx, cleanAlias, ip); err != nil {
+				return report, err
+			}
+			report.Added++
+		}
+	}
+	for ip := range remoteSet {
+		if _, keep := desiredSet[ip]; !keep {
+			if err := p.RemoveBlacklistIP(ctx, cleanAlias, ip); err != nil {
+				return report, err
+			}
+			report.Removed++
+		}
+	}
+	return report, nil
+}
+
+func wrapOPNsenseBlacklistPermErr(prefix string, err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "HTTP 401") || strings.Contains(msg, "HTTP 403") {
+		return fmt.Errorf("%s: %w（请确认 OPNsense API 用户已授予 Firewall: Alias 与 Diagnostics: PF Table IP addresses 权限）", prefix, err)
+	}
+	return fmt.Errorf("%s: %w", prefix, err)
 }
 
 func (p *OPNsenseProvider) addRule(ctx context.Context, path string, payload any) (string, error) {

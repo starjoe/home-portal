@@ -673,3 +673,124 @@ func TestNginxManualConfigAndMultiEndpointPreviewAPI(t *testing.T) {
 		t.Fatalf("delete custom nginx config failed: %d %s", wDel.Code, wDel.Body.String())
 	}
 }
+
+func TestAutoBanEndToEndProtectionAndAPIs(t *testing.T) {
+	h, st, _ := setupTestServer(t)
+	lanIP := "192.168.1.50:12345"
+
+	// 1. 初始化管理员
+	wSetup := doJSONReq(h, http.MethodPost, "/api/auth/setup", lanIP, map[string]any{
+		"username": "admin",
+		"password": "Secret#2026",
+	})
+	if wSetup.Code != http.StatusOK {
+		t.Fatalf("setup failed: %d %s", wSetup.Code, wSetup.Body.String())
+	}
+	adminCookies := wSetup.Result().Cookies()
+
+	// 2. 读取策略并将登录爆破、管理探针阈值调小以验证端到端自动拉黑
+	wOver := doJSONReq(h, http.MethodGet, "/api/admin/autoban/overview", lanIP, nil, adminCookies...)
+	if wOver.Code != http.StatusOK {
+		t.Fatalf("autoban overview failed: %d %s", wOver.Code, wOver.Body.String())
+	}
+	var overResp struct {
+		Policy models.AutoBanPolicy `json:"policy"`
+	}
+	if err := json.Unmarshal(wOver.Body.Bytes(), &overResp); err != nil {
+		t.Fatal(err)
+	}
+	overResp.Policy.AuthBruteThreshold = 3
+	overResp.Policy.AdminProbeThreshold = 2
+
+	wSavePol := doJSONReq(h, http.MethodPut, "/api/admin/autoban/policy", lanIP, overResp.Policy, adminCookies...)
+	if wSavePol.Code != http.StatusOK {
+		t.Fatalf("save autoban policy failed: %d %s", wSavePol.Code, wSavePol.Body.String())
+	}
+
+	// 3. 公网越权试探 /api/admin/dashboard 达到 2 次后触发自动拉黑，随后连公开接口 /api/portal/services 也被 403 拦截
+	wanAttacker := "203.0.113.66:44444"
+	for i := 0; i < 2; i++ {
+		wProbe := doJSONReq(h, http.MethodGet, "/api/admin/dashboard", wanAttacker, nil)
+		if wProbe.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 on admin probe, got %d", wProbe.Code)
+		}
+	}
+	wBlockedPortal := doJSONReq(h, http.MethodGet, "/api/portal/services", wanAttacker, nil)
+	if wBlockedPortal.Code != http.StatusForbidden {
+		t.Fatalf("expected attacker IP to be blocked at portal level (403), got %d body=%s", wBlockedPortal.Code, wBlockedPortal.Body.String())
+	}
+
+	// 4. 管理员从局域网查询黑名单并解封该 IP，之后访客恢复正常访问
+	wBans := doJSONReq(h, http.MethodGet, "/api/admin/autoban/bans?status=active", lanIP, nil, adminCookies...)
+	if wBans.Code != http.StatusOK {
+		t.Fatalf("list bans failed: %d %s", wBans.Code, wBans.Body.String())
+	}
+	var bansResp struct {
+		Items []models.BannedIP `json:"items"`
+	}
+	_ = json.Unmarshal(wBans.Body.Bytes(), &bansResp)
+	if len(bansResp.Items) != 1 || bansResp.Items[0].IP != "203.0.113.66" {
+		t.Fatalf("expected 203.0.113.66 in active bans, got %+v", bansResp.Items)
+	}
+
+	banID := bansResp.Items[0].ID
+	wUnban := doJSONReq(h, http.MethodPost, "/api/admin/autoban/bans/"+strconvItoa(banID)+"/unban", lanIP, nil, adminCookies...)
+	if wUnban.Code != http.StatusOK {
+		t.Fatalf("unban failed: %d %s", wUnban.Code, wUnban.Body.String())
+	}
+
+	wRestored := doJSONReq(h, http.MethodGet, "/api/portal/services", wanAttacker, nil)
+	if wRestored.Code != http.StatusOK {
+		t.Fatalf("expected unbanned IP to access portal (200), got %d", wRestored.Code)
+	}
+
+	// 5. 登录连续失败 3 次触发 auth_bruteforce 自动拉黑
+	bruteAttacker := "198.51.100.77:33333"
+	for i := 0; i < 3; i++ {
+		wFail := doJSONReq(h, http.MethodPost, "/api/auth/login", bruteAttacker, map[string]string{
+			"username": "admin",
+			"password": "WrongPassword!",
+		})
+		if wFail.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 on wrong login, got %d", wFail.Code)
+		}
+	}
+	wBruteBlocked := doJSONReq(h, http.MethodGet, "/api/portal/services", bruteAttacker, nil)
+	if wBruteBlocked.Code != http.StatusForbidden {
+		t.Fatalf("expected brute attacker IP to be blocked (403), got %d", wBruteBlocked.Code)
+	}
+
+	// 6. 拒绝拉黑受保护的 LAN IP 与 Cloudflare IP
+	for _, protected := range []string{"192.168.1.99", "104.16.1.1"} {
+		wBad := doJSONReq(h, http.MethodPost, "/api/admin/autoban/bans", lanIP, map[string]any{
+			"ip":               protected,
+			"duration_minutes": 60,
+		}, adminCookies...)
+		if wBad.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 when trying to ban protected IP %s, got %d", protected, wBad.Code)
+		}
+	}
+
+	// 7. 手动拉黑 + 立即同步
+	wManual := doJSONReq(h, http.MethodPost, "/api/admin/autoban/bans", lanIP, map[string]any{
+		"ip":               "203.0.113.250",
+		"duration_minutes": 30,
+		"reason_detail":    "手工测试封禁",
+	}, adminCookies...)
+	if wManual.Code != http.StatusOK {
+		t.Fatalf("manual ban failed: %d %s", wManual.Code, wManual.Body.String())
+	}
+
+	wSync := doJSONReq(h, http.MethodPost, "/api/admin/autoban/sync", lanIP, nil, adminCookies...)
+	if wSync.Code != http.StatusOK {
+		t.Fatalf("sync failed: %d %s", wSync.Code, wSync.Body.String())
+	}
+	_ = st
+}
+
+func strconvItoa(v int64) string {
+	return strings.TrimSpace(func() string {
+		b, _ := json.Marshal(v)
+		return string(b)
+	}())
+}

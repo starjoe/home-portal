@@ -12,11 +12,16 @@ import (
 )
 
 type fakeOPNsense struct {
-	mu          sync.Mutex
-	failFilter  bool
-	applied     int
-	dnatRules   map[string]map[string]any
-	filterRules map[string]map[string]any
+	mu               sync.Mutex
+	failFilter       bool
+	forbidAlias      bool
+	applied          int
+	aliasReconfig    int
+	seq              int
+	dnatRules        map[string]map[string]any
+	filterRules      map[string]map[string]any
+	aliases          map[string]map[string]any
+	aliasTableIPs    map[string]map[string]bool
 }
 
 func newFakeOPNsense() *fakeOPNsense {
@@ -33,7 +38,9 @@ func newFakeOPNsense() *fakeOPNsense {
 				"descr":            "rustdesk-21115",
 			},
 		},
-		filterRules: map[string]map[string]any{},
+		filterRules:   map[string]map[string]any{},
+		aliases:       map[string]map[string]any{},
+		aliasTableIPs: map[string]map[string]bool{},
 	}
 }
 
@@ -69,10 +76,76 @@ func (f *fakeOPNsense) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Rule map[string]any `json:"rule"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.seq++
 		uuid := "filter-200"
+		if f.seq > 1 {
+			uuid = "filter-200-" + string(rune('0'+f.seq))
+		}
 		body.Rule["uuid"] = uuid
 		f.filterRules[uuid] = body.Rule
 		_ = json.NewEncoder(w).Encode(map[string]any{"result": "saved", "uuid": uuid})
+
+	case p == "/api/firewall/alias/search_item":
+		if f.forbidAlias {
+			http.Error(w, `{"message":"Forbidden"}`, http.StatusForbidden)
+			return
+		}
+		var rows []map[string]any
+		for _, item := range f.aliases {
+			rows = append(rows, item)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"rows": rows})
+
+	case p == "/api/firewall/alias/add_item":
+		if f.forbidAlias {
+			http.Error(w, `{"message":"Forbidden"}`, http.StatusForbidden)
+			return
+		}
+		var body struct {
+			Alias map[string]any `json:"alias"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		uuid := "alias-300"
+		body.Alias["uuid"] = uuid
+		f.aliases[uuid] = body.Alias
+		name, _ := body.Alias["name"].(string)
+		if name != "" && f.aliasTableIPs[name] == nil {
+			f.aliasTableIPs[name] = map[string]bool{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": "saved", "uuid": uuid})
+
+	case p == "/api/firewall/alias/reconfigure":
+		f.aliasReconfig++
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok"})
+
+	case strings.HasPrefix(p, "/api/firewall/alias_util/add/"):
+		alias := strings.TrimPrefix(p, "/api/firewall/alias_util/add/")
+		var body struct {
+			Address string `json:"address"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if f.aliasTableIPs[alias] == nil {
+			f.aliasTableIPs[alias] = map[string]bool{}
+		}
+		f.aliasTableIPs[alias][body.Address] = true
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "done"})
+
+	case strings.HasPrefix(p, "/api/firewall/alias_util/delete/"):
+		alias := strings.TrimPrefix(p, "/api/firewall/alias_util/delete/")
+		var body struct {
+			Address string `json:"address"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		delete(f.aliasTableIPs[alias], body.Address)
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "done"})
+
+	case strings.HasPrefix(p, "/api/firewall/alias_util/list/"):
+		alias := strings.TrimPrefix(p, "/api/firewall/alias_util/list/")
+		var rows []map[string]any
+		for ip := range f.aliasTableIPs[alias] {
+			rows = append(rows, map[string]any{"ip": ip})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"rows": rows})
 
 	case strings.HasPrefix(p, "/api/firewall/d_nat/get_rule/"):
 		uuid := strings.TrimPrefix(p, "/api/firewall/d_nat/get_rule/")
@@ -238,6 +311,72 @@ func TestParsePortNamedAndFormatted(t *testing.T) {
 	for _, tc := range cases {
 		if got := parsePort(tc.in); got != tc.want {
 			t.Fatalf("parsePort(%q) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestOPNsenseBlacklistSyncAndDriftIsolation(t *testing.T) {
+	fake := newFakeOPNsense()
+	srv := httptest.NewTLSServer(fake)
+	defer srv.Close()
+
+	provider := NewOPNsenseProvider(srv.URL, "test-key", "test-secret", "wan", true)
+	ctx := context.Background()
+
+	// 1. 权限不足时返回明确的 OPNsense 权限指引
+	fake.forbidAlias = true
+	if _, _, err := provider.EnsureBlacklistRule(ctx, DefaultBlacklistAlias, "wan"); err == nil || !strings.Contains(err.Error(), "Firewall: Alias") {
+		t.Fatalf("expected permission guidance error on 403, got %v", err)
+	}
+	fake.forbidAlias = false
+
+	// 2. 首次同步会幂等创建 Alias 与 Block Filter Rule，并写入期望 IP
+	report, err := provider.SyncBlacklistIPs(ctx, DefaultBlacklistAlias, "wan", []string{"203.0.113.10", "198.51.100.20"})
+	if err != nil {
+		t.Fatalf("SyncBlacklistIPs failed: %v", err)
+	}
+	if report.Added != 2 || report.Removed != 0 || report.Total != 2 {
+		t.Fatalf("unexpected first sync report: %+v", report)
+	}
+	if fake.aliasReconfig != 1 || fake.applied != 1 {
+		t.Fatalf("expected 1 alias reconfigure and 1 filter apply, got reconfig=%d apply=%d", fake.aliasReconfig, fake.applied)
+	}
+
+	// 3. 差集对账：移除 198.51.100.20，保留 203.0.113.10，新增 203.0.113.99；且不重复创建规则
+	report2, err := provider.SyncBlacklistIPs(ctx, DefaultBlacklistAlias, "wan", []string{"203.0.113.10", "203.0.113.99"})
+	if err != nil {
+		t.Fatalf("second SyncBlacklistIPs failed: %v", err)
+	}
+	if report2.Added != 1 || report2.Removed != 1 || report2.Total != 2 {
+		t.Fatalf("unexpected second sync report: %+v", report2)
+	}
+	if fake.aliasReconfig != 1 || fake.applied != 1 {
+		t.Fatalf("expected idempotent EnsureBlacklistRule without extra reconfigure/apply")
+	}
+
+	// 4. 单条增删接口
+	if err := provider.AddBlacklistIP(ctx, DefaultBlacklistAlias, "203.0.113.200"); err != nil {
+		t.Fatalf("AddBlacklistIP failed: %v", err)
+	}
+	if err := provider.RemoveBlacklistIP(ctx, DefaultBlacklistAlias, "203.0.113.99"); err != nil {
+		t.Fatalf("RemoveBlacklistIP failed: %v", err)
+	}
+	listed, err := provider.ListBlacklistIPs(ctx, DefaultBlacklistAlias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 2 {
+		t.Fatalf("expected 2 IPs in alias table, got %v", listed)
+	}
+
+	// 5. ListManagedRules 绝对不能包含黑名单规则，防止被端口漂移巡检误删
+	managed, err := provider.ListManagedRules(ctx)
+	if err != nil {
+		t.Fatalf("ListManagedRules failed: %v", err)
+	}
+	for _, r := range managed {
+		if IsManagedBlacklistDescription(r.Description) {
+			t.Fatalf("ListManagedRules must skip blacklist rule, got %+v", r)
 		}
 	}
 }

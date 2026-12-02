@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"html"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"homelab-portal/internal/acme"
+	"homelab-portal/internal/autoban"
 	"homelab-portal/internal/backup"
 	"homelab-portal/internal/config"
 	appcrypto "homelab-portal/internal/crypto"
@@ -59,14 +61,30 @@ func NewRouterWithMailer(
 	if len(cfg.TrustedProxies) > 0 {
 		_ = r.SetTrustedProxies(cfg.TrustedProxies)
 	}
+
+	var autoBanMgr *autoban.Manager
+	if sched != nil {
+		autoBanMgr = sched.AutoBanManager()
+	}
+	if autoBanMgr == nil {
+		autoBanMgr = autoban.NewManager(st, cfg, nginxMgr, rf)
+		_ = autoBanMgr.LoadFromStore(context.Background())
+		if st != nil {
+			st.RegisterCloser(autoBanMgr.Close)
+		}
+	}
+
+	r.Use(middleware.BlacklistGuard(autoBanMgr))
 	accessRecorder := middleware.NewAccessLogRecorder(st, cfg)
 	r.Use(accessRecorder.Middleware())
 
 	authH := NewAuthHandler(st, cipher, cfg, mailer)
+	authH.SetAutoBan(autoBanMgr)
 	portalH := NewPortalHandler(st, cfg)
 	svcH := NewServiceHandler(st, orch, sched)
 	infraH := NewInfraHandler(st, cipher, acmeMgr, nginxMgr, rf, orch)
 	adminH := NewAdminHandler(st, cipher, mailer)
+	autoBanH := NewAutoBanHandler(st, autoBanMgr)
 	var logIngestor *nginx.AccessLogIngestor
 	if sched != nil {
 		logIngestor = sched.AccessLogIngestor()
@@ -74,11 +92,14 @@ func NewRouterWithMailer(
 	if logIngestor == nil {
 		logIngestor = nginx.NewAccessLogIngestor(st, cfg)
 	}
+	logIngestor.SetOnIngested(autoBanMgr.EvaluateAccessLogs)
 	accessLogH := NewAccessLogHandler(st, logIngestor)
 	backupMgr := backup.NewManager(cfg, st, cipher, nginxMgr)
 	backupH := NewBackupHandler(cfg, backupMgr, st)
 
-	lanGuard := middleware.LANGuard(st, cfg)
+	lanGuard := middleware.LANGuardWithHook(st, cfg, func(ctx context.Context, clientIP, reqPath string) {
+		autoBanMgr.RecordAdminProbe(ctx, clientIP, reqPath)
+	})
 
 	apiGroup := r.Group("/api")
 	apiGroup.Use(middleware.OptionalAuth(st))
@@ -138,6 +159,15 @@ func NewRouterWithMailer(
 			adminGroup.GET("/access-logs/analytics", accessLogH.Analytics)
 			adminGroup.GET("/access-logs/analytics/rankings", accessLogH.Rankings)
 			adminGroup.DELETE("/access-logs", accessLogH.Clear)
+
+			adminGroup.GET("/autoban/overview", autoBanH.Overview)
+			adminGroup.PUT("/autoban/policy", autoBanH.SavePolicy)
+			adminGroup.GET("/autoban/bans", autoBanH.ListBans)
+			adminGroup.POST("/autoban/bans", autoBanH.CreateBan)
+			adminGroup.POST("/autoban/bans/:id/unban", autoBanH.Unban)
+			adminGroup.DELETE("/autoban/bans/:id", autoBanH.DeleteBan)
+			adminGroup.POST("/autoban/sync", autoBanH.SyncAll)
+			adminGroup.POST("/autoban/router-test", autoBanH.TestRouter)
 
 			adminGroup.GET("/services", svcH.List)
 			adminGroup.POST("/services", svcH.Create)
@@ -206,6 +236,7 @@ func NewRouterWithMailer(
 			if cleanPath == "/admin" || strings.HasPrefix(cleanPath, "/admin/") || cleanPath == "/setup" || strings.HasPrefix(cleanPath, "/setup/") {
 				allowed, _, _, denyStatus, clientIP := middleware.CheckAdminLANAccess(c, st, cfg)
 				if !allowed {
+					autoBanMgr.RecordAdminProbe(c.Request.Context(), clientIP, c.Request.URL.Path)
 					accept := strings.ToLower(c.GetHeader("Accept"))
 					wantsJSON := strings.Contains(accept, "application/json") && !strings.Contains(accept, "text/html")
 					if denyStatus == http.StatusNotFound {

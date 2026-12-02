@@ -545,6 +545,91 @@ export interface LocalBackupItem {
   summary: BackupSummary
 }
 
+export interface AutoBanPolicy {
+  enabled: boolean
+  enforce_portal: boolean
+  enforce_nginx: boolean
+  enforce_router: boolean
+  router_id: number
+  router_alias_name: string
+  protect_lan: boolean
+  whitelist_cidrs: string
+  default_ban_minutes: number
+  escalation_enabled: boolean
+  auth_brute_enabled: boolean
+  auth_brute_window_sec: number
+  auth_brute_threshold: number
+  auth_brute_ban_minutes: number
+  admin_probe_enabled: boolean
+  admin_probe_window_sec: number
+  admin_probe_threshold: number
+  admin_probe_ban_minutes: number
+  vuln_scan_enabled: boolean
+  vuln_scan_window_sec: number
+  vuln_scan_threshold: number
+  vuln_scan_ban_minutes: number
+  vuln_scan_patterns: string
+  error_burst_enabled: boolean
+  error_burst_window_sec: number
+  error_burst_threshold: number
+  error_burst_ban_minutes: number
+  updated_at?: string
+}
+
+export interface BannedIP {
+  id: number
+  ip: string
+  status: 'active' | 'expired' | 'unbanned' | string
+  reason_type: 'manual' | 'auth_bruteforce' | 'admin_probe' | 'vuln_scan' | 'error_burst' | string
+  reason_detail: string
+  source: string
+  trigger_count: number
+  offense_count: number
+  sample_path: string
+  permanent: boolean
+  expires_at: string | null
+  banned_by: string
+  nginx_synced: boolean
+  router_synced: boolean
+  router_sync_error: string
+  unbanned_at: string | null
+  unbanned_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface BlacklistStats {
+  active_count: number
+  permanent_count: number
+  total_count: number
+  today_bans_count: number
+  auto_bans_count: number
+  manual_bans_count: number
+  router_error_count: number
+}
+
+export interface AutoBanOverview {
+  policy: AutoBanPolicy
+  stats: BlacklistStats
+  routers: RouterConfig[]
+}
+
+export interface AutoBanSyncResult {
+  active_count: number
+  nginx_synced: boolean
+  nginx_error?: string
+  router_synced: boolean
+  router_error?: string
+  router_report?: {
+    alias_name: string
+    alias_uuid: string
+    rule_uuid: string
+    added: number
+    removed: number
+    total: number
+  }
+}
+
 export class ApiError extends Error {
   status: number
   data: any
@@ -833,4 +918,31 @@ export const api = {
     }),
   deleteLocalBackup: (filename: string) =>
     request<{ ok: boolean }>(`/api/admin/backups/${encodeURIComponent(filename)}`, { method: 'DELETE' }),
+
+  // 自动拉黑与双层防火墙联动
+  getAutoBanOverview: () => request<AutoBanOverview>('/api/admin/autoban/overview'),
+  saveAutoBanPolicy: (payload: AutoBanPolicy) =>
+    request<{ policy: AutoBanPolicy }>('/api/admin/autoban/policy', { method: 'PUT', body: JSON.stringify(payload) }),
+  listBannedIPs: (params: { status?: string; reason_type?: string; keyword?: string; page?: number; page_size?: number }) => {
+    const q = new URLSearchParams()
+    if (params.status) q.set('status', params.status)
+    if (params.reason_type) q.set('reason_type', params.reason_type)
+    if (params.keyword) q.set('keyword', params.keyword)
+    if (params.page) q.set('page', String(params.page))
+    if (params.page_size) q.set('page_size', String(params.page_size))
+    return request<{ items: BannedIP[]; total: number; page: number; page_size: number; stats: BlacklistStats }>(`/api/admin/autoban/bans?${q.toString()}`)
+  },
+  createManualBan: (payload: {
+    ip: string
+    duration_minutes?: number
+    permanent?: boolean
+    reason_detail?: string
+    sample_path?: string
+    source?: string
+  }) => request<{ item: BannedIP }>('/api/admin/autoban/bans', { method: 'POST', body: JSON.stringify(payload) }),
+  unbanIP: (id: number) => request<{ item: BannedIP }>(`/api/admin/autoban/bans/${id}/unban`, { method: 'POST' }),
+  deleteBanRecord: (id: number) => request<{ ok: boolean }>(`/api/admin/autoban/bans/${id}`, { method: 'DELETE' }),
+  syncAutoBan: () => request<{ result: AutoBanSyncResult }>('/api/admin/autoban/sync', { method: 'POST' }),
+  testAutoBanRouter: (payload: { router_id: number; alias_name: string }) =>
+    request<{ ok: boolean; alias_uuid: string; rule_uuid: string }>('/api/admin/autoban/router-test', { method: 'POST', body: JSON.stringify(payload) }),
 }

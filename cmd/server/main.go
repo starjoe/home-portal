@@ -12,6 +12,7 @@ import (
 
 	"homelab-portal/internal/acme"
 	"homelab-portal/internal/api"
+	"homelab-portal/internal/autoban"
 	"homelab-portal/internal/config"
 	appcrypto "homelab-portal/internal/crypto"
 	"homelab-portal/internal/nginx"
@@ -65,8 +66,18 @@ func main() {
 	acmeMgr := acme.NewManager(st, cipher, cfg.CertsDir, cfg.ACMEDir)
 	routerFactory := &router.DefaultFactory{Cipher: cipher}
 	orch := orchestrator.New(st, nginxMgr, acmeMgr, routerFactory)
+	autoBanMgr := autoban.NewManager(st, cfg, nginxMgr, routerFactory)
+	if err := autoBanMgr.LoadFromStore(context.Background()); err != nil {
+		log.Printf("加载自动拉黑策略或黑名单失败: %v", err)
+	}
+	defer autoBanMgr.Close()
+
+	logIngestor := nginx.NewAccessLogIngestor(st, cfg)
+	logIngestor.SetOnIngested(autoBanMgr.EvaluateAccessLogs)
+
 	sched := scheduler.New(st, acmeMgr, nginxMgr, orch)
-	sched.SetAccessLogIngestor(nginx.NewAccessLogIngestor(st, cfg), cfg.AccessLogRetentionDays)
+	sched.SetAccessLogIngestor(logIngestor, cfg.AccessLogRetentionDays)
+	sched.SetAutoBanManager(autoBanMgr)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

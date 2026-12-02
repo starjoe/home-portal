@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -37,11 +38,20 @@ func CheckAdminLANAccess(c *gin.Context, st *store.Store, cfg *config.Config) (a
 
 // LANGuard 强制限制管理面接口只能从局域网或白名单 CIDR 访问，防止公网暴露运维后台
 func LANGuard(st *store.Store, cfg *config.Config) gin.HandlerFunc {
+	return LANGuardWithHook(st, cfg, nil)
+}
+
+// LANGuardWithHook 在拦截公网非法访问管理面时可选触发回调（如自动拉黑探测统计）
+func LANGuardWithHook(st *store.Store, cfg *config.Config, onDenied func(ctx context.Context, clientIP, reqPath string)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		allowed, _, _, denyStatus, clientIP := CheckAdminLANAccess(c, st, cfg)
 		if allowed {
 			c.Next()
 			return
+		}
+
+		if onDenied != nil {
+			onDenied(c.Request.Context(), clientIP, c.Request.URL.Path)
 		}
 
 		if denyStatus == http.StatusNotFound {

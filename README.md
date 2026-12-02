@@ -88,6 +88,7 @@ HOMELAB_NGINX_DRY_RUN=true ./bin/home-portal
    - `Firewall: Automation: Destination NAT` (`d_nat` API)
    - `Firewall: Automation: Filter` (`filter` API)
    - `Firewall: Apply` (included under the automation/firewall privileges on some versions)
+   - If enabling **Auto-Ban & Firewall → OPNsense Firewall Sync**, also enable `Firewall: Alias` and `Diagnostics: PF Table IP addresses`
 3. Edit the user again, scroll down to **API keys**, and click **+** to download `<host>_<user>_apikey.txt` (shown **only once**):
    ```ini
    key=YOUR_API_KEY

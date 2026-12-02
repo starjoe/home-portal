@@ -2,7 +2,7 @@
 import { ref, computed } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
-  LayoutDashboard, Compass, Layers, ShieldCheck, Router as RouterIcon, FileCode2,
+  LayoutDashboard, Compass, Layers, ShieldCheck, ShieldBan, Router as RouterIcon, FileCode2,
   Users, Settings, Database, ScrollText, Activity, BarChart3, Home, LogOut, Menu, X
 } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
@@ -36,6 +36,7 @@ const navGroups = computed(() => [
     title: L('系统与安全', 'System'),
     items: [
       { to: '/admin/security', label: L('用户与 2FA 安全', 'Users & 2FA'), icon: Users },
+      { to: '/admin/autoban', label: L('自动拉黑与防护', 'Auto-Ban & Firewall'), icon: ShieldBan },
       { to: '/admin/settings', label: L('全局系统设置', 'Settings'), icon: Settings },
       { to: '/admin/backup', label: L('数据备份与迁移', 'Backup & Restore'), icon: Database },
       { to: '/admin/access-logs', label: L('访问日志', 'Access Logs'), icon: Activity },

@@ -631,3 +631,130 @@ type AccessLog struct {
 	UpstreamAddr string    `json:"upstream_addr"`
 	CreatedAt    time.Time `json:"created_at"`
 }
+
+// 自动拉黑原因类型
+const (
+	BanReasonManual     = "manual"
+	BanReasonAuthBrute  = "auth_bruteforce"
+	BanReasonAdminProbe = "admin_probe"
+	BanReasonVulnScan   = "vuln_scan"
+	BanReasonErrorBurst = "error_burst"
+)
+
+// 黑名单封禁状态
+const (
+	BanStatusActive   = "active"
+	BanStatusExpired  = "expired"
+	BanStatusUnbanned = "unbanned"
+)
+
+// DefaultVulnScanPatterns 默认高危漏洞/敏感路径扫描匹配特征（逗号分隔）
+const DefaultVulnScanPatterns = "/.env,/wp-login.php,/wp-admin,/xmlrpc.php,/phpmyadmin,/pma,/adminer,/.git/,/.svn/,/.ds_store,/cgi-bin/,/actuator,/solr/,/vendor/phpunit,/boaform/,/eval-stdin.php,/config.php,/backup.sql,/etc/passwd,..%2f,../"
+
+// AutoBanPolicy 自动拉黑与双层防火墙联动策略配置（全局单行 id=1）
+type AutoBanPolicy struct {
+	Enabled           bool   `json:"enabled"`
+	EnforcePortal     bool   `json:"enforce_portal"`
+	EnforceNginx      bool   `json:"enforce_nginx"`
+	EnforceRouter     bool   `json:"enforce_router"`
+	RouterID          int64  `json:"router_id"`
+	RouterAliasName   string `json:"router_alias_name"`
+	ProtectLAN        bool   `json:"protect_lan"`
+	WhitelistCIDRs    string `json:"whitelist_cidrs"`
+	DefaultBanMinutes int    `json:"default_ban_minutes"`
+	EscalationEnabled bool   `json:"escalation_enabled"`
+
+	AuthBruteEnabled    bool `json:"auth_brute_enabled"`
+	AuthBruteWindowSec  int  `json:"auth_brute_window_sec"`
+	AuthBruteThreshold  int  `json:"auth_brute_threshold"`
+	AuthBruteBanMinutes int  `json:"auth_brute_ban_minutes"`
+
+	AdminProbeEnabled    bool `json:"admin_probe_enabled"`
+	AdminProbeWindowSec  int  `json:"admin_probe_window_sec"`
+	AdminProbeThreshold  int  `json:"admin_probe_threshold"`
+	AdminProbeBanMinutes int  `json:"admin_probe_ban_minutes"`
+
+	VulnScanEnabled    bool   `json:"vuln_scan_enabled"`
+	VulnScanWindowSec  int    `json:"vuln_scan_window_sec"`
+	VulnScanThreshold  int    `json:"vuln_scan_threshold"`
+	VulnScanBanMinutes int    `json:"vuln_scan_ban_minutes"`
+	VulnScanPatterns   string `json:"vuln_scan_patterns"`
+
+	ErrorBurstEnabled    bool `json:"error_burst_enabled"`
+	ErrorBurstWindowSec  int  `json:"error_burst_window_sec"`
+	ErrorBurstThreshold  int  `json:"error_burst_threshold"`
+	ErrorBurstBanMinutes int  `json:"error_burst_ban_minutes"`
+
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// DefaultAutoBanPolicy 返回推荐的默认自动拉黑策略
+func DefaultAutoBanPolicy() *AutoBanPolicy {
+	return &AutoBanPolicy{
+		Enabled:           true,
+		EnforcePortal:     true,
+		EnforceNginx:      true,
+		EnforceRouter:     false,
+		RouterID:          0,
+		RouterAliasName:   "HomePortal_Blacklist",
+		ProtectLAN:        true,
+		WhitelistCIDRs:    "",
+		DefaultBanMinutes: 60,
+		EscalationEnabled: true,
+
+		AuthBruteEnabled:    true,
+		AuthBruteWindowSec:  300,
+		AuthBruteThreshold:  8,
+		AuthBruteBanMinutes: 60,
+
+		AdminProbeEnabled:    true,
+		AdminProbeWindowSec:  300,
+		AdminProbeThreshold:  5,
+		AdminProbeBanMinutes: 180,
+
+		VulnScanEnabled:    true,
+		VulnScanWindowSec:  300,
+		VulnScanThreshold:  5,
+		VulnScanBanMinutes: 720,
+		VulnScanPatterns:   DefaultVulnScanPatterns,
+
+		ErrorBurstEnabled:    true,
+		ErrorBurstWindowSec:  60,
+		ErrorBurstThreshold:  40,
+		ErrorBurstBanMinutes: 60,
+	}
+}
+
+// BannedIP 被拉黑的 IP 或 CIDR 记录
+type BannedIP struct {
+	ID              int64      `json:"id"`
+	IP              string     `json:"ip"`
+	Status          string     `json:"status"`
+	ReasonType      string     `json:"reason_type"`
+	ReasonDetail    string     `json:"reason_detail"`
+	Source          string     `json:"source"`
+	TriggerCount    int        `json:"trigger_count"`
+	OffenseCount    int        `json:"offense_count"`
+	SamplePath      string     `json:"sample_path"`
+	Permanent       bool       `json:"permanent"`
+	ExpiresAt       *time.Time `json:"expires_at"`
+	BannedBy        string     `json:"banned_by"`
+	NginxSynced     bool       `json:"nginx_synced"`
+	RouterSynced    bool       `json:"router_synced"`
+	RouterSyncError string     `json:"router_sync_error"`
+	UnbannedAt      *time.Time `json:"unbanned_at"`
+	UnbannedBy      string     `json:"unbanned_by"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+// BlacklistStats 黑名单运行统计摘要
+type BlacklistStats struct {
+	ActiveCount     int `json:"active_count"`
+	PermanentCount  int `json:"permanent_count"`
+	TotalCount      int `json:"total_count"`
+	TodayBansCount  int `json:"today_bans_count"`
+	AutoBansCount   int `json:"auto_bans_count"`
+	ManualBansCount int `json:"manual_bans_count"`
+	RouterErrorCount int `json:"router_error_count"`
+}

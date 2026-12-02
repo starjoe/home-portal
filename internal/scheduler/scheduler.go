@@ -11,21 +11,23 @@ import (
 	"time"
 
 	"homelab-portal/internal/acme"
+	"homelab-portal/internal/autoban"
 	"homelab-portal/internal/models"
 	"homelab-portal/internal/nginx"
 	"homelab-portal/internal/orchestrator"
 	"homelab-portal/internal/store"
 )
 
-// Scheduler 负责后台定时健康检查、证书到期自动续期、路由漂移巡检和过期会话清理
+// Scheduler 负责后台定时健康检查、证书到期自动续期、路由漂移巡检、自动拉黑清理和过期会话清理
 type Scheduler struct {
-	store          *store.Store
-	acmeMgr        *acme.Manager
-	nginxMgr       *nginx.Manager
-	orch           *orchestrator.Orchestrator
-	logIngestor    *nginx.AccessLogIngestor
-	logRetention   int
-	httpClient     *http.Client
+	store        *store.Store
+	acmeMgr      *acme.Manager
+	nginxMgr     *nginx.Manager
+	orch         *orchestrator.Orchestrator
+	logIngestor  *nginx.AccessLogIngestor
+	autoBan      *autoban.Manager
+	logRetention int
+	httpClient   *http.Client
 
 	stopOnce sync.Once
 	cancel   context.CancelFunc
@@ -46,6 +48,22 @@ func (s *Scheduler) AccessLogIngestor() *nginx.AccessLogIngestor {
 		return nil
 	}
 	return s.logIngestor
+}
+
+// SetAutoBanManager 配置自动拉黑与双层防火墙引擎
+func (s *Scheduler) SetAutoBanManager(mgr *autoban.Manager) {
+	if s == nil {
+		return
+	}
+	s.autoBan = mgr
+}
+
+// AutoBanManager 返回当前关联的自动拉黑引擎
+func (s *Scheduler) AutoBanManager() *autoban.Manager {
+	if s == nil {
+		return nil
+	}
+	return s.autoBan
 }
 
 // New 创建后台定时调度器
@@ -129,6 +147,24 @@ func (s *Scheduler) Start(parentCtx context.Context) {
 			}
 		}
 	}()
+
+	// 自动拉黑到期解封与滑动窗口清理（每 60 秒）
+	if s.autoBan != nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			ticker := time.NewTicker(60 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					s.autoBan.ExpireAndCleanup(ctx)
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	}
 
 	// 过期会话与过期邮箱验证码清理（每小时）
 	s.wg.Add(1)
@@ -331,7 +367,7 @@ func (s *Scheduler) RunCertRenewal(ctx context.Context) {
 	}
 }
 
-// RunDriftScan 对所有已启用路由器扫描配置漂移
+// RunDriftScan 对所有已启用路由器扫描配置漂移，并在开启路由器黑名单联动时对账 PF Table
 func (s *Scheduler) RunDriftScan(ctx context.Context) {
 	routers, err := s.store.ListRouterConfigs(ctx)
 	if err != nil {
@@ -342,6 +378,9 @@ func (s *Scheduler) RunDriftScan(ctx context.Context) {
 			continue
 		}
 		_, _ = s.orch.DetectDrift(ctx, r.ID)
+	}
+	if s.autoBan != nil {
+		s.autoBan.ReconcileRouterIfEnabled(ctx)
 	}
 }
 

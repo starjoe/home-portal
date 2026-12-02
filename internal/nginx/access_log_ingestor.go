@@ -48,10 +48,21 @@ type nginxJSONLine struct {
 
 // AccessLogIngestor 增量解析 Nginx 结构化访问日志并入库
 type AccessLogIngestor struct {
-	store   *store.Store
-	cfg     *config.Config
-	mu      sync.Mutex
-	lastRun time.Time
+	store      *store.Store
+	cfg        *config.Config
+	mu         sync.Mutex
+	lastRun    time.Time
+	onIngested func(ctx context.Context, entries []models.AccessLog)
+}
+
+// SetOnIngested 设置增量日志批量落库后的回调（如自动拉黑分析引擎）
+func (ing *AccessLogIngestor) SetOnIngested(fn func(ctx context.Context, entries []models.AccessLog)) {
+	if ing == nil {
+		return
+	}
+	ing.mu.Lock()
+	ing.onIngested = fn
+	ing.mu.Unlock()
 }
 
 // NewAccessLogIngestor 创建 Nginx 访问日志采集器
@@ -153,6 +164,11 @@ func (ing *AccessLogIngestor) IngestOnce(ctx context.Context) (int, error) {
 		}
 		if err := ing.store.BatchInsertAccessLogs(ctx, batch); err != nil {
 			return err
+		}
+		if ing.onIngested != nil {
+			copied := make([]models.AccessLog, len(batch))
+			copy(copied, batch)
+			ing.onIngested(ctx, copied)
 		}
 		totalWritten += len(batch)
 		batch = batch[:0]

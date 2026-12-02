@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"homelab-portal/internal/autoban"
 	"homelab-portal/internal/config"
 	appcrypto "homelab-portal/internal/crypto"
 	"homelab-portal/internal/mail"
@@ -24,10 +25,11 @@ import (
 var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9._-]{3,32}$`)
 
 type AuthHandler struct {
-	store  *store.Store
-	cipher *appcrypto.Cipher
-	cfg    *config.Config
-	mailer mail.Sender
+	store   *store.Store
+	cipher  *appcrypto.Cipher
+	cfg     *config.Config
+	mailer  mail.Sender
+	autoBan *autoban.Manager
 }
 
 func NewAuthHandler(st *store.Store, cipher *appcrypto.Cipher, cfg *config.Config, mailer mail.Sender) *AuthHandler {
@@ -35,6 +37,10 @@ func NewAuthHandler(st *store.Store, cipher *appcrypto.Cipher, cfg *config.Confi
 		mailer = mail.NewSMTPSender()
 	}
 	return &AuthHandler{store: st, cipher: cipher, cfg: cfg, mailer: mailer}
+}
+
+func (h *AuthHandler) SetAutoBan(mgr *autoban.Manager) {
+	h.autoBan = mgr
 }
 
 func (h *AuthHandler) Status(c *gin.Context) {
@@ -578,6 +584,9 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	}
 	if err != nil {
 		h.store.RecordAudit(ctx, 0, ident, "auth.login", "user", ident, ip, models.AuditFailed, map[string]string{"reason": "user_not_found"})
+		if h.autoBan != nil {
+			h.autoBan.RecordAuthFailure(ctx, ip, ident, "user_not_found")
+		}
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "用户名或密码错误"})
 		return
 	}
@@ -590,6 +599,9 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	ok, err := appcrypto.VerifyPassword(req.Password, user.PasswordHash)
 	if err != nil || !ok {
 		h.store.RecordAudit(ctx, user.ID, user.Username, "auth.login", "user", user.Username, ip, models.AuditFailed, map[string]string{"reason": "bad_password"})
+		if h.autoBan != nil {
+			h.autoBan.RecordAuthFailure(ctx, ip, user.Username, "bad_password")
+		}
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "用户名或密码错误"})
 		return
 	}
@@ -656,6 +668,9 @@ func (h *AuthHandler) Verify2FA(c *gin.Context) {
 
 	if !valid {
 		h.store.RecordAudit(ctx, user.ID, user.Username, "auth.verify_2fa", "user", user.Username, ip, models.AuditFailed, nil)
+		if h.autoBan != nil {
+			h.autoBan.RecordAuthFailure(ctx, ip, user.Username, "bad_2fa_code")
+		}
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "验证码或恢复码无效"})
 		return
 	}
