@@ -558,3 +558,161 @@ func TestMergeModeIDRemappingAndReplaceLockoutGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestBackupPreservesEmailAndReencryptsSMTPPassword(t *testing.T) {
+	ctx := context.Background()
+	src := newTestEnv(t, 1)
+
+	hash, _ := appcrypto.HashPassword("Admin#2026")
+	admin := &models.User{
+		Username:      "admin",
+		DisplayName:   "Admin",
+		Email:         "admin@example.com",
+		EmailVerified: true,
+		PasswordHash:  hash,
+		Role:          models.RoleAdmin,
+		Enabled:       true,
+	}
+	if err := src.store.CreateUser(ctx, admin); err != nil {
+		t.Fatal(err)
+	}
+
+	settings, _ := src.store.GetSettings(ctx)
+	settings.RegistrationEnabled = true
+	settings.RegistrationRequireEmailVerify = true
+	settings.SMTPEnabled = true
+	settings.SMTPHost = "smtp.example.com"
+	settings.SMTPPort = 465
+	settings.SMTPEncryption = "ssl"
+	settings.SMTPUsername = "mailer@example.com"
+	settings.SMTPFromEmail = "mailer@example.com"
+	settings.SMTPPasswordEnc, _ = src.cipher.Encrypt("smtp-token-secret")
+	if err := src.store.SaveSettings(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+
+	_, raw, err := src.mgr.Export(ctx, ExportOptions{
+		IncludeSettings: true,
+		IncludeUsers:    true,
+		IncludeSecrets:  true,
+		EncryptMode:     EncryptModePassphrase,
+		Passphrase:      "Backup#2026",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dst := newTestEnv(t, 99)
+	if _, err := dst.mgr.Restore(ctx, raw, RestoreOptions{
+		Passphrase:      "Backup#2026",
+		Mode:            RestoreModeReplace,
+		RestoreSettings: true,
+		RestoreUsers:    true,
+	}, admin, nil); err != nil {
+		t.Fatalf("restore failed: %v", err)
+	}
+
+	gotAdmin, err := dst.store.GetUserByUsername(ctx, "admin")
+	if err != nil || gotAdmin.Email != "admin@example.com" || !gotAdmin.EmailVerified {
+		t.Fatalf("expected restored email & verified flag, got %+v err=%v", gotAdmin, err)
+	}
+	gotSettings, err := dst.store.GetSettings(ctx)
+	if err != nil || !gotSettings.RegistrationEnabled || !gotSettings.RegistrationRequireEmailVerify || !gotSettings.SMTPEnabled {
+		t.Fatalf("expected restored registration & smtp settings, got %+v err=%v", gotSettings, err)
+	}
+	plainPass, err := dst.cipher.Decrypt(gotSettings.SMTPPasswordEnc)
+	if err != nil || plainPass != "smtp-token-secret" {
+		t.Fatalf("expected re-encrypted smtp password decryptable on dst, got %q err=%v", plainPass, err)
+	}
+}
+
+func TestBackupPreservesMultiEndpointServicesAndRemaps(t *testing.T) {
+	ctx := context.Background()
+	src := newTestEnv(t, 1)
+	seedFullInstance(t, src)
+
+	if err := src.store.CreateService(ctx, &models.Service{
+		Name:       "MailGroup",
+		ExposeWAN:  true,
+		Protocol:   models.ProtocolL7,
+		Domain:     "mail.home.example.com",
+		WANPort:    443,
+		ListenPort: 8443,
+		CertID:     1,
+		RouterID:   1,
+		Status:     models.ServiceStatusRunning,
+		Endpoints: []models.ServiceEndpoint{
+			{
+				ID:           "webmail",
+				Name:         "Webmail",
+				IsPrimary:    true,
+				Protocol:     models.ProtocolL7,
+				RouterID:     1,
+				CertID:       1,
+				Domain:       "mail.home.example.com",
+				WANPort:      443,
+				ListenPort:   8443,
+				UpstreamHost: "192.168.1.90",
+				UpstreamPort: 8080,
+				ForceHTTPS:   true,
+			},
+			{
+				ID:           "smtp",
+				Name:         "SMTP",
+				Protocol:     models.ProtocolL4,
+				RouterID:     1,
+				L4Proto:      models.L4ProtoTCP,
+				WANPort:      25,
+				ListenPort:   25,
+				UpstreamHost: "192.168.1.90",
+				UpstreamPort: 25,
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, raw, err := src.mgr.Export(ctx, ExportOptions{
+		IncludeServices: true,
+		IncludeInfra:    true,
+		IncludeUsers:    true,
+		IncludeSecrets:  true,
+		EncryptMode:     EncryptModePassphrase,
+		Passphrase:      "MultiPass#1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dst := newTestEnv(t, 2)
+	dstHash, _ := appcrypto.HashPassword("DstAdmin#1")
+	dstAdmin := &models.User{Username: "admin", PasswordHash: dstHash, Role: models.RoleAdmin, Enabled: true}
+	_ = dst.store.CreateUser(ctx, dstAdmin)
+	_ = dst.store.CreateCertificate(ctx, &models.Certificate{Name: "占位证书", Domains: []string{"z.example.com"}, Status: "issued"})
+	rEnc, _ := dst.cipher.Encrypt("r")
+	_ = dst.store.CreateRouterConfig(ctx, &models.RouterConfig{Name: "占位路由", Type: models.RouterTypeOPNsense, Endpoint: "http://192.168.1.2", AuthEnc: rEnc})
+
+	if _, err := dst.mgr.Restore(ctx, raw, RestoreOptions{
+		Passphrase:      "MultiPass#1",
+		Mode:            RestoreModeMerge,
+		RestoreServices: true,
+		RestoreInfra:    true,
+	}, dstAdmin, nil); err != nil {
+		t.Fatalf("restore merge failed: %v", err)
+	}
+
+	svcs, _ := dst.store.ListServices(ctx)
+	var mail *models.Service
+	for i := range svcs {
+		if svcs[i].Name == "MailGroup" {
+			mail = &svcs[i]
+			break
+		}
+	}
+	if mail == nil || len(mail.Endpoints) != 2 {
+		t.Fatalf("expected MailGroup with 2 restored endpoints, got %+v", mail)
+	}
+	if mail.Endpoints[0].CertID != 2 || mail.Endpoints[0].RouterID != 2 || mail.Endpoints[1].RouterID != 2 {
+		t.Fatalf("expected endpoint cert_id and router_id remapped to 2, got %+v", mail.Endpoints)
+	}
+}

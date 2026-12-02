@@ -201,9 +201,11 @@ func (ing *AccessLogIngestor) loadServiceDomainMap(ctx context.Context) map[stri
 		return out
 	}
 	for _, svc := range services {
-		d := middleware.NormalizeLogHost(svc.Domain)
-		if d != "" {
-			out[d] = svc
+		for _, dom := range svc.AllDomains() {
+			d := middleware.NormalizeLogHost(dom)
+			if d != "" {
+				out[d] = svc
+			}
 		}
 	}
 	return out

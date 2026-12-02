@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -9,17 +10,23 @@ import (
 	"github.com/gin-gonic/gin"
 
 	appcrypto "homelab-portal/internal/crypto"
+	"homelab-portal/internal/mail"
 	"homelab-portal/internal/middleware"
 	"homelab-portal/internal/models"
 	"homelab-portal/internal/store"
 )
 
 type AdminHandler struct {
-	store *store.Store
+	store  *store.Store
+	cipher *appcrypto.Cipher
+	mailer mail.Sender
 }
 
-func NewAdminHandler(st *store.Store) *AdminHandler {
-	return &AdminHandler{store: st}
+func NewAdminHandler(st *store.Store, cipher *appcrypto.Cipher, mailer mail.Sender) *AdminHandler {
+	if mailer == nil {
+		mailer = mail.NewSMTPSender()
+	}
+	return &AdminHandler{store: st, cipher: cipher, mailer: mailer}
 }
 
 func (h *AdminHandler) Dashboard(c *gin.Context) {
@@ -77,20 +84,167 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"settings": settings})
 }
 
+type saveSettingsRequest struct {
+	models.SystemSettings
+	SMTPPassword      string `json:"smtp_password"`
+	ClearSMTPPassword bool   `json:"clear_smtp_password"`
+}
+
 func (h *AdminHandler) SaveSettings(c *gin.Context) {
-	var req models.SystemSettings
+	var req saveSettingsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	ctx := c.Request.Context()
-	if err := h.store.SaveSettings(ctx, &req); err != nil {
+	existing, err := h.store.GetSettings(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	next := req.SystemSettings
+	next.SMTPPasswordEnc = existing.SMTPPasswordEnc
+	if req.ClearSMTPPassword {
+		next.SMTPPasswordEnc = ""
+	} else if req.SMTPPassword != "" {
+		if h.cipher == nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "加密器未初始化"})
+			return
+		}
+		enc, err := h.cipher.Encrypt(req.SMTPPassword)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "加密 SMTP 密码失败: " + err.Error()})
+			return
+		}
+		next.SMTPPasswordEnc = enc
+	}
+
+	if strings.TrimSpace(next.SMTPFromEmail) != "" {
+		normFrom, err := mail.NormalizeAndValidateEmail(next.SMTPFromEmail)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "发件人邮箱格式不正确: " + err.Error()})
+			return
+		}
+		next.SMTPFromEmail = normFrom
+	}
+
+	if err := h.store.SaveSettings(ctx, &next); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	u := middleware.CurrentUser(c)
-	h.store.RecordAudit(ctx, u.ID, u.Username, "settings.update", "settings", "1", middleware.RealClientIP(c), models.AuditSuccess, req)
-	c.JSON(http.StatusOK, gin.H{"settings": req})
+	// 审计日志仅记录脱敏后的 SystemSettings（SMTPPasswordEnc 已标 json:"-"）
+	h.store.RecordAudit(ctx, u.ID, u.Username, "settings.update", "settings", "1", middleware.RealClientIP(c), models.AuditSuccess, next)
+	c.JSON(http.StatusOK, gin.H{"settings": next})
+}
+
+func (h *AdminHandler) TestSMTP(c *gin.Context) {
+	var req struct {
+		SiteTitle         string `json:"site_title"`
+		SMTPHost          string `json:"smtp_host"`
+		SMTPPort          int    `json:"smtp_port"`
+		SMTPEncryption    string `json:"smtp_encryption"`
+		SMTPUsername      string `json:"smtp_username"`
+		SMTPPassword      string `json:"smtp_password"`
+		ClearSMTPPassword bool   `json:"clear_smtp_password"`
+		SMTPFromEmail     string `json:"smtp_from_email"`
+		SMTPFromName      string `json:"smtp_from_name"`
+		SMTPSkipTLSVerify bool   `json:"smtp_skip_tls_verify"`
+		ToEmail           string `json:"to_email" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写有效的测试收件人邮箱"})
+		return
+	}
+	toEmail, err := mail.NormalizeAndValidateEmail(req.ToEmail)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "收件人邮箱无效: " + err.Error()})
+		return
+	}
+
+	ctx := c.Request.Context()
+	existing, err := h.store.GetSettings(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	host := strings.TrimSpace(req.SMTPHost)
+	if host == "" {
+		host = strings.TrimSpace(existing.SMTPHost)
+	}
+	if host == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请先填写 SMTP 服务器地址"})
+		return
+	}
+
+	password := req.SMTPPassword
+	if password == "" && !req.ClearSMTPPassword && existing.SMTPPasswordEnc != "" && h.cipher != nil {
+		decrypted, dErr := h.cipher.Decrypt(existing.SMTPPasswordEnc)
+		if dErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "解密已保存的 SMTP 密码失败"})
+			return
+		}
+		password = decrypted
+	}
+
+	fromEmail := strings.TrimSpace(req.SMTPFromEmail)
+	if fromEmail == "" {
+		fromEmail = strings.TrimSpace(req.SMTPUsername)
+	}
+	if fromEmail != "" {
+		normFrom, fErr := mail.NormalizeAndValidateEmail(fromEmail)
+		if fErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "发件人邮箱格式不正确: " + fErr.Error()})
+			return
+		}
+		fromEmail = normFrom
+	}
+
+	siteTitle := strings.TrimSpace(req.SiteTitle)
+	if siteTitle == "" {
+		siteTitle = existing.SiteTitle
+	}
+	enc := req.SMTPEncryption
+	if enc == "" {
+		enc = existing.SMTPEncryption
+	}
+	port := req.SMTPPort
+	if port <= 0 {
+		port = existing.SMTPPort
+	}
+
+	smtpCfg := mail.SMTPConfig{
+		Host:          host,
+		Port:          port,
+		Encryption:    enc,
+		Username:      strings.TrimSpace(req.SMTPUsername),
+		Password:      password,
+		FromEmail:     fromEmail,
+		FromName:      strings.TrimSpace(req.SMTPFromName),
+		SkipTLSVerify: req.SMTPSkipTLSVerify,
+	}
+	msg := mail.BuildTestEmail(siteTitle)
+	msg.To = toEmail
+
+	actor := middleware.CurrentUser(c)
+	ip := middleware.RealClientIP(c)
+	if err := h.mailer.Send(ctx, smtpCfg, msg); err != nil {
+		h.store.RecordAudit(ctx, actor.ID, actor.Username, "settings.smtp_test", "settings", toEmail, ip, models.AuditFailed, map[string]any{
+			"host":  host,
+			"port":  port,
+			"error": err.Error(),
+		})
+		c.JSON(http.StatusBadGateway, gin.H{"error": "发送测试邮件失败: " + err.Error()})
+		return
+	}
+
+	h.store.RecordAudit(ctx, actor.ID, actor.Username, "settings.smtp_test", "settings", toEmail, ip, models.AuditSuccess, map[string]any{
+		"host": host,
+		"port": port,
+	})
+	c.JSON(http.StatusOK, gin.H{"ok": true, "message": "测试邮件已发送至 " + toEmail})
 }
 
 func (h *AdminHandler) ListUsers(c *gin.Context) {
@@ -106,6 +260,7 @@ func (h *AdminHandler) CreateUser(c *gin.Context) {
 	var req struct {
 		Username    string `json:"username" binding:"required"`
 		DisplayName string `json:"display_name"`
+		Email       string `json:"email"`
 		Password    string `json:"password" binding:"required,min=6"`
 		Role        string `json:"role"`
 		Enabled     bool   `json:"enabled"`
@@ -117,25 +272,47 @@ func (h *AdminHandler) CreateUser(c *gin.Context) {
 	if req.Role != models.RoleAdmin {
 		req.Role = models.RoleMember
 	}
+
+	ctx := c.Request.Context()
+	var normEmail string
+	var emailVerified bool
+	if strings.TrimSpace(req.Email) != "" {
+		var err error
+		normEmail, err = mail.NormalizeAndValidateEmail(req.Email)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if existing, err := h.store.GetUserByEmail(ctx, normEmail); err == nil && existing != nil {
+			c.JSON(http.StatusConflict, gin.H{"error": "该邮箱已被其他账号绑定"})
+			return
+		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		emailVerified = true
+	}
+
 	hash, err := appcrypto.HashPassword(req.Password)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	user := &models.User{
-		Username:     strings.TrimSpace(req.Username),
-		DisplayName:  strings.TrimSpace(req.DisplayName),
-		PasswordHash: hash,
-		Role:         req.Role,
-		Enabled:      req.Enabled,
+		Username:      strings.TrimSpace(req.Username),
+		DisplayName:   strings.TrimSpace(req.DisplayName),
+		Email:         normEmail,
+		EmailVerified: emailVerified,
+		PasswordHash:  hash,
+		Role:          req.Role,
+		Enabled:       req.Enabled,
 	}
-	ctx := c.Request.Context()
 	if err := h.store.CreateUser(ctx, user); err != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": "创建用户失败（用户名可能已存在）: " + err.Error()})
 		return
 	}
 	actor := middleware.CurrentUser(c)
-	h.store.RecordAudit(ctx, actor.ID, actor.Username, "user.create", "user", user.Username, middleware.RealClientIP(c), models.AuditSuccess, map[string]any{"role": user.Role})
+	h.store.RecordAudit(ctx, actor.ID, actor.Username, "user.create", "user", user.Username, middleware.RealClientIP(c), models.AuditSuccess, map[string]any{"role": user.Role, "email": user.Email})
 	c.JSON(http.StatusOK, gin.H{"user": user})
 }
 
@@ -146,10 +323,11 @@ func (h *AdminHandler) UpdateUser(c *gin.Context) {
 		return
 	}
 	var req struct {
-		DisplayName string `json:"display_name"`
-		Role        string `json:"role"`
-		Enabled     bool   `json:"enabled"`
-		NewPassword string `json:"new_password"`
+		DisplayName string  `json:"display_name"`
+		Email       *string `json:"email"`
+		Role        string  `json:"role"`
+		Enabled     bool    `json:"enabled"`
+		NewPassword string  `json:"new_password"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -164,6 +342,30 @@ func (h *AdminHandler) UpdateUser(c *gin.Context) {
 	}
 	if req.DisplayName != "" {
 		target.DisplayName = strings.TrimSpace(req.DisplayName)
+	}
+	if req.Email != nil {
+		rawEmail := strings.TrimSpace(*req.Email)
+		if rawEmail == "" {
+			target.Email = ""
+			target.EmailVerified = false
+		} else {
+			normEmail, eErr := mail.NormalizeAndValidateEmail(rawEmail)
+			if eErr != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": eErr.Error()})
+				return
+			}
+			if existing, gErr := h.store.GetUserByEmail(ctx, normEmail); gErr == nil && existing != nil && existing.ID != target.ID {
+				c.JSON(http.StatusConflict, gin.H{"error": "该邮箱已被其他账号绑定"})
+				return
+			} else if gErr != nil && !errors.Is(gErr, store.ErrNotFound) {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": gErr.Error()})
+				return
+			}
+			if normEmail != target.Email {
+				target.Email = normEmail
+				target.EmailVerified = true
+			}
+		}
 	}
 	if req.Role == models.RoleAdmin || req.Role == models.RoleMember {
 		target.Role = req.Role
@@ -187,7 +389,7 @@ func (h *AdminHandler) UpdateUser(c *gin.Context) {
 	}
 
 	actor := middleware.CurrentUser(c)
-	h.store.RecordAudit(ctx, actor.ID, actor.Username, "user.update", "user", target.Username, middleware.RealClientIP(c), models.AuditSuccess, map[string]any{"role": target.Role, "enabled": target.Enabled})
+	h.store.RecordAudit(ctx, actor.ID, actor.Username, "user.update", "user", target.Username, middleware.RealClientIP(c), models.AuditSuccess, map[string]any{"role": target.Role, "enabled": target.Enabled, "email": target.Email})
 	c.JSON(http.StatusOK, gin.H{"user": target})
 }
 

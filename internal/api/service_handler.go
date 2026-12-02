@@ -125,21 +125,84 @@ func (h *ServiceHandler) PreviewNginx(c *gin.Context) {
 	if svc.Protocol == "" {
 		svc.Protocol = models.ProtocolL7
 	}
+	fallbackCert := &models.Certificate{
+		CertPath: "/data/certs/preview/fullchain.pem",
+		KeyPath:  "/data/certs/preview/privkey.pem",
+	}
+	certsByID := make(map[int64]*models.Certificate)
+	ctx := c.Request.Context()
+
+	if len(svc.Endpoints) > 0 {
+		groupL7Listen := make(map[string]int)
+		for i := range svc.Endpoints {
+			ep := &svc.Endpoints[i]
+			if ep.Protocol == "" {
+				ep.Protocol = models.ProtocolL7
+			}
+			if ep.RouterID <= 0 {
+				ep.RouterID = svc.RouterID
+			}
+			if ep.Protocol == models.ProtocolL7 {
+				if ep.ListenPort > 0 {
+					groupL7Listen[strconv.FormatInt(ep.RouterID, 10)+":"+strconv.Itoa(ep.WANPort)] = ep.ListenPort
+				}
+			}
+		}
+		for i := range svc.Endpoints {
+			ep := &svc.Endpoints[i]
+			if ep.Protocol != models.ProtocolL7 {
+				continue
+			}
+			if ep.ListenPort <= 0 {
+				rwKey := strconv.FormatInt(ep.RouterID, 10) + ":" + strconv.Itoa(ep.WANPort)
+				if prev, ok := groupL7Listen[rwKey]; ok && prev > 0 {
+					ep.ListenPort = prev
+				} else if h.orch != nil {
+					ep.ListenPort = h.orch.ResolveL7ListenPortFor(ctx, ep.RouterID, ep.WANPort, svc.ID)
+					groupL7Listen[rwKey] = ep.ListenPort
+				}
+			}
+			if ep.ForceHTTPS {
+				var cert *models.Certificate
+				if ep.CertID > 0 {
+					if cCached, ok := certsByID[ep.CertID]; ok {
+						cert = cCached
+					} else if cFound, err := h.store.GetCertificate(ctx, ep.CertID); err == nil {
+						cert = cFound
+					}
+				} else if ep.Domain != "" {
+					if cFound, err := h.store.FindMatchingCertificate(ctx, ep.Domain); err == nil {
+						cert = cFound
+					}
+				}
+				if cert != nil {
+					ep.CertID = cert.ID
+					certsByID[cert.ID] = cert
+				}
+			}
+		}
+		svc.SyncLegacyFieldsFromEndpoints()
+		rendered, err := nginx.RenderServiceConfigWithCerts(&svc, certsByID, fallbackCert)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"config": rendered})
+		return
+	}
+
 	if svc.Protocol == models.ProtocolL7 && svc.ListenPort <= 0 && h.orch != nil {
-		svc.ListenPort = h.orch.ResolveL7ListenPort(c.Request.Context(), &svc)
+		svc.ListenPort = h.orch.ResolveL7ListenPort(ctx, &svc)
 	}
 	var cert *models.Certificate
 	if svc.Protocol == models.ProtocolL7 && svc.ForceHTTPS {
 		if svc.CertID > 0 {
-			cert, _ = h.store.GetCertificate(c.Request.Context(), svc.CertID)
+			cert, _ = h.store.GetCertificate(ctx, svc.CertID)
 		} else if svc.Domain != "" {
-			cert, _ = h.store.FindMatchingCertificate(c.Request.Context(), svc.Domain)
+			cert, _ = h.store.FindMatchingCertificate(ctx, svc.Domain)
 		}
 		if cert == nil {
-			cert = &models.Certificate{
-				CertPath: "/data/certs/preview/fullchain.pem",
-				KeyPath:  "/data/certs/preview/privkey.pem",
-			}
+			cert = fallbackCert
 		}
 	}
 	rendered, err := nginx.RenderServiceConfig(&svc, cert)

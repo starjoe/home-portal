@@ -4,6 +4,8 @@ export interface User {
   id: number
   username: string
   display_name: string
+  email: string
+  email_verified: boolean
   role: 'admin' | 'member'
   totp_enabled: boolean
   enabled: boolean
@@ -20,6 +22,10 @@ export interface AuthStatus {
   is_lan: boolean
   admin_lan_only: boolean
   admin_allowed: boolean
+  registration_enabled: boolean
+  registration_require_email_verify: boolean
+  email_verification_enabled: boolean
+  password_reset_enabled: boolean
 }
 
 export interface ServicePortMapping {
@@ -43,6 +49,31 @@ export interface ServicePathRoute {
   read_timeout_sec?: number
 }
 
+export interface ServiceEndpoint {
+  id?: string
+  name?: string
+  is_primary?: boolean
+  protocol: 'l7' | 'l4'
+  router_id: number
+  domain?: string
+  wan_port?: number
+  listen_port?: number
+  upstream_scheme?: 'http' | 'https'
+  upstream_host?: string
+  upstream_port?: number
+  cert_id?: number
+  force_https: boolean
+  websocket_enabled: boolean
+  real_ip_enabled: boolean
+  auto_issue_cert?: boolean
+  client_max_body_size?: string
+  custom_nginx_config?: string
+  path_routes?: ServicePathRoute[]
+  l4_proto?: 'tcp' | 'udp' | 'tcp/udp'
+  l4_direct_forward?: boolean
+  extra_ports?: ServicePortMapping[]
+}
+
 export interface PortalService {
   id: number
   name: string
@@ -60,6 +91,9 @@ export interface PortalService {
   l4_proto: 'tcp' | 'udp' | 'tcp/udp'
   l4_direct_forward?: boolean
   extra_ports?: ServicePortMapping[]
+  endpoints_count?: number
+  l7_count?: number
+  l4_port_count?: number
   status: string
   health_status: 'unknown' | 'online' | 'offline'
   health_latency_ms: number
@@ -152,6 +186,7 @@ export interface ServiceModel {
   upstream_scheme: 'http' | 'https'
   extra_ports?: ServicePortMapping[]
   path_routes?: ServicePathRoute[]
+  endpoints?: ServiceEndpoint[]
   cert_id: number
   force_https: boolean
   websocket_enabled: boolean
@@ -179,6 +214,23 @@ export interface SystemSettings {
   acme_email: string
   acme_ca: string
   default_dns_credential_id: number
+  registration_enabled: boolean
+  registration_require_email_verify: boolean
+  password_reset_enabled: boolean
+  smtp_enabled: boolean
+  smtp_host: string
+  smtp_port: number
+  smtp_encryption: 'starttls' | 'ssl' | 'none' | string
+  smtp_username: string
+  has_smtp_password?: boolean
+  smtp_from_email: string
+  smtp_from_name: string
+  smtp_skip_tls_verify: boolean
+}
+
+export type SaveSystemSettingsPayload = SystemSettings & {
+  smtp_password?: string
+  clear_smtp_password?: boolean
 }
 
 export interface DNSProviderField {
@@ -288,6 +340,8 @@ export interface NginxConfigFile {
   name: string
   path: string
   content: string
+  service_id?: number
+  managed?: boolean
 }
 
 export interface AuditLog {
@@ -565,6 +619,20 @@ export const api = {
   // 认证与 2FA
   authStatus: () => request<AuthStatus>('/api/auth/status'),
   setup: (payload: any) => request<{ user: User }>('/api/auth/setup', { method: 'POST', body: JSON.stringify(payload) }),
+  sendRegisterCode: (email: string) =>
+    request<{ ok: boolean; expires_in: number; cooldown: number }>('/api/auth/register/send-code', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  register: (payload: { username: string; display_name?: string; email?: string; password: string; code?: string }) =>
+    request<{ user: User }>('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
+  sendPasswordResetCode: (email: string) =>
+    request<{ ok: boolean; message: string; expires_in: number; cooldown: number }>('/api/auth/password-reset/send-code', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  confirmPasswordReset: (payload: { email: string; code: string; new_password: string }) =>
+    request<{ ok: boolean }>('/api/auth/password-reset/confirm', { method: 'POST', body: JSON.stringify(payload) }),
   login: (payload: { username: string; password: string }) =>
     request<{ require_2fa: boolean; user?: User }>('/api/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
   verify2FA: (code: string) =>
@@ -620,7 +688,9 @@ export const api = {
   // 管理面
   dashboard: () => request<{ stats: any; recent_audits: AuditLog[] }>('/api/admin/dashboard'),
   getSettings: () => request<{ settings: SystemSettings }>('/api/admin/settings'),
-  saveSettings: (s: SystemSettings) => request<{ settings: SystemSettings }>('/api/admin/settings', { method: 'PUT', body: JSON.stringify(s) }),
+  saveSettings: (s: SaveSystemSettingsPayload) => request<{ settings: SystemSettings }>('/api/admin/settings', { method: 'PUT', body: JSON.stringify(s) }),
+  testSMTP: (payload: Partial<SaveSystemSettingsPayload> & { to_email: string }) =>
+    request<{ ok: boolean; message: string }>('/api/admin/settings/smtp-test', { method: 'POST', body: JSON.stringify(payload) }),
   getAdminDefaultPortalNav: () => request<DefaultPortalNavResponse>('/api/admin/default-portal'),
   saveAdminDefaultPortalNav: (data: unknown) =>
     request<{ ok: boolean; updated_at: string }>('/api/admin/default-portal', { method: 'PUT', body: JSON.stringify(data) }),
@@ -664,6 +734,10 @@ export const api = {
   reconcileDrift: (id: number) => request<DriftReport>(`/api/admin/routers/${id}/reconcile`, { method: 'POST' }),
 
   nginxConfigs: () => request<{ dry_run: boolean; files: NginxConfigFile[] }>('/api/admin/nginx/configs'),
+  saveNginxConfig: (payload: { layer: 'l7' | 'l4'; name: string; content: string; create?: boolean }) =>
+    request<{ ok: boolean; file: NginxConfigFile }>('/api/admin/nginx/configs', { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteNginxConfig: (layer: 'l7' | 'l4', name: string) =>
+    request<{ ok: boolean }>(`/api/admin/nginx/configs?layer=${encodeURIComponent(layer)}&name=${encodeURIComponent(name)}`, { method: 'DELETE' }),
   nginxTest: () => request<{ ok: boolean; output: string }>('/api/admin/nginx/test', { method: 'POST' }),
   nginxReload: () => request<{ ok: boolean; output: string }>('/api/admin/nginx/reload', { method: 'POST' }),
 

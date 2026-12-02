@@ -14,6 +14,7 @@ import (
 	"homelab-portal/internal/backup"
 	"homelab-portal/internal/config"
 	appcrypto "homelab-portal/internal/crypto"
+	"homelab-portal/internal/mail"
 	"homelab-portal/internal/middleware"
 	"homelab-portal/internal/nginx"
 	"homelab-portal/internal/orchestrator"
@@ -34,6 +35,24 @@ func NewRouter(
 	orch *orchestrator.Orchestrator,
 	sched *scheduler.Scheduler,
 ) *gin.Engine {
+	return NewRouterWithMailer(cfg, st, cipher, nginxMgr, acmeMgr, rf, orch, sched, mail.NewSMTPSender())
+}
+
+// NewRouterWithMailer 允许注入自定义邮件发送器（主要用于测试）并装配全部 HTTP 路由
+func NewRouterWithMailer(
+	cfg *config.Config,
+	st *store.Store,
+	cipher *appcrypto.Cipher,
+	nginxMgr *nginx.Manager,
+	acmeMgr *acme.Manager,
+	rf router.Factory,
+	orch *orchestrator.Orchestrator,
+	sched *scheduler.Scheduler,
+	mailer mail.Sender,
+) *gin.Engine {
+	if mailer == nil {
+		mailer = mail.NewSMTPSender()
+	}
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.Recovery())
@@ -43,11 +62,11 @@ func NewRouter(
 	accessRecorder := middleware.NewAccessLogRecorder(st, cfg)
 	r.Use(accessRecorder.Middleware())
 
-	authH := NewAuthHandler(st, cipher, cfg)
+	authH := NewAuthHandler(st, cipher, cfg, mailer)
 	portalH := NewPortalHandler(st, cfg)
 	svcH := NewServiceHandler(st, orch, sched)
 	infraH := NewInfraHandler(st, cipher, acmeMgr, nginxMgr, rf, orch)
-	adminH := NewAdminHandler(st)
+	adminH := NewAdminHandler(st, cipher, mailer)
 	var logIngestor *nginx.AccessLogIngestor
 	if sched != nil {
 		logIngestor = sched.AccessLogIngestor()
@@ -85,6 +104,10 @@ func NewRouter(
 		// 认证与 2FA 接口
 		apiGroup.GET("/auth/status", authH.Status)
 		apiGroup.POST("/auth/setup", lanGuard, authH.Setup)
+		apiGroup.POST("/auth/register/send-code", authH.SendRegisterCode)
+		apiGroup.POST("/auth/register", authH.Register)
+		apiGroup.POST("/auth/password-reset/send-code", authH.SendPasswordResetCode)
+		apiGroup.POST("/auth/password-reset/confirm", authH.ConfirmPasswordReset)
 		apiGroup.POST("/auth/login", authH.Login)
 		apiGroup.POST("/auth/verify-2fa", middleware.RequirePendingOrAuth(), authH.Verify2FA)
 		apiGroup.POST("/auth/logout", authH.Logout)
@@ -100,6 +123,7 @@ func NewRouter(
 			adminGroup.GET("/dashboard", adminH.Dashboard)
 			adminGroup.GET("/settings", adminH.GetSettings)
 			adminGroup.PUT("/settings", adminH.SaveSettings)
+			adminGroup.POST("/settings/smtp-test", adminH.TestSMTP)
 			adminGroup.GET("/default-portal", portalH.GetDefaultPortalNav)
 			adminGroup.PUT("/default-portal", portalH.SaveDefaultPortalNav)
 			adminGroup.DELETE("/default-portal", portalH.ResetDefaultPortalNav)
@@ -146,6 +170,8 @@ func NewRouter(
 			adminGroup.POST("/routers/:id/reconcile", infraH.ReconcileDrift)
 
 			adminGroup.GET("/nginx/configs", infraH.NginxConfigs)
+			adminGroup.PUT("/nginx/configs", infraH.SaveNginxConfig)
+			adminGroup.DELETE("/nginx/configs", infraH.DeleteNginxConfig)
 			adminGroup.POST("/nginx/test", infraH.NginxTest)
 			adminGroup.POST("/nginx/reload", infraH.NginxReload)
 

@@ -4,12 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"homelab-portal/internal/models"
 )
 
 var ErrNotFound = errors.New("记录不存在")
+
+func normalizeEmail(raw string) string {
+	return strings.ToLower(strings.TrimSpace(raw))
+}
 
 // CountUsers 返回系统中的用户总数（用于判断是否首次启动初始化）
 func (s *Store) CountUsers(ctx context.Context) (int, error) {
@@ -24,13 +29,17 @@ func (s *Store) CreateUser(ctx context.Context, u *models.User) error {
 	if u.DisplayName == "" {
 		u.DisplayName = u.Username
 	}
+	u.Email = normalizeEmail(u.Email)
+	if u.Email == "" {
+		u.EmailVerified = false
+	}
 	if u.RecoveryCodesJSON == "" {
 		u.RecoveryCodesJSON = "[]"
 	}
 	res, err := s.db.ExecContext(ctx, `
-INSERT INTO users (username, display_name, password_hash, role, totp_secret_enc, totp_enabled, recovery_codes_json, enabled, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		u.Username, u.DisplayName, u.PasswordHash, u.Role, u.TOTPSecretEnc,
+INSERT INTO users (username, display_name, email, email_verified, password_hash, role, totp_secret_enc, totp_enabled, recovery_codes_json, enabled, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.Username, u.DisplayName, u.Email, boolToInt(u.EmailVerified), u.PasswordHash, u.Role, u.TOTPSecretEnc,
 		boolToInt(u.TOTPEnabled), u.RecoveryCodesJSON, boolToInt(u.Enabled), now, now,
 	)
 	if err != nil {
@@ -49,22 +58,33 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 // GetUserByUsername 按用户名查询用户
 func (s *Store) GetUserByUsername(ctx context.Context, username string) (*models.User, error) {
 	return s.scanUser(s.db.QueryRowContext(ctx, `
-SELECT id, username, display_name, password_hash, role, totp_secret_enc, totp_enabled, recovery_codes_json, enabled, created_at, updated_at
+SELECT id, username, display_name, email, email_verified, password_hash, role, totp_secret_enc, totp_enabled, recovery_codes_json, enabled, created_at, updated_at
 FROM users WHERE username = ?`, username))
+}
+
+// GetUserByEmail 按邮箱查询用户（不区分大小写）
+func (s *Store) GetUserByEmail(ctx context.Context, email string) (*models.User, error) {
+	norm := normalizeEmail(email)
+	if norm == "" {
+		return nil, ErrNotFound
+	}
+	return s.scanUser(s.db.QueryRowContext(ctx, `
+SELECT id, username, display_name, email, email_verified, password_hash, role, totp_secret_enc, totp_enabled, recovery_codes_json, enabled, created_at, updated_at
+FROM users WHERE email = ?`, norm))
 }
 
 // GetUserByID 按 ID 查询用户
 func (s *Store) GetUserByID(ctx context.Context, id int64) (*models.User, error) {
 	return s.scanUser(s.db.QueryRowContext(ctx, `
-SELECT id, username, display_name, password_hash, role, totp_secret_enc, totp_enabled, recovery_codes_json, enabled, created_at, updated_at
+SELECT id, username, display_name, email, email_verified, password_hash, role, totp_secret_enc, totp_enabled, recovery_codes_json, enabled, created_at, updated_at
 FROM users WHERE id = ?`, id))
 }
 
 func (s *Store) scanUser(row *sql.Row) (*models.User, error) {
 	var u models.User
-	var totpEnabled, enabled int
+	var emailVerified, totpEnabled, enabled int
 	err := row.Scan(
-		&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.Role,
+		&u.ID, &u.Username, &u.DisplayName, &u.Email, &emailVerified, &u.PasswordHash, &u.Role,
 		&u.TOTPSecretEnc, &totpEnabled, &u.RecoveryCodesJSON, &enabled,
 		&u.CreatedAt, &u.UpdatedAt,
 	)
@@ -74,6 +94,7 @@ func (s *Store) scanUser(row *sql.Row) (*models.User, error) {
 	if err != nil {
 		return nil, err
 	}
+	u.EmailVerified = emailVerified != 0
 	u.TOTPEnabled = totpEnabled != 0
 	u.Enabled = enabled != 0
 	return &u, nil
@@ -82,7 +103,7 @@ func (s *Store) scanUser(row *sql.Row) (*models.User, error) {
 // ListUsers 列出所有用户
 func (s *Store) ListUsers(ctx context.Context) ([]models.User, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, username, display_name, password_hash, role, totp_secret_enc, totp_enabled, recovery_codes_json, enabled, created_at, updated_at
+SELECT id, username, display_name, email, email_verified, password_hash, role, totp_secret_enc, totp_enabled, recovery_codes_json, enabled, created_at, updated_at
 FROM users ORDER BY id ASC`)
 	if err != nil {
 		return nil, err
@@ -92,14 +113,15 @@ FROM users ORDER BY id ASC`)
 	var list []models.User
 	for rows.Next() {
 		var u models.User
-		var totpEnabled, enabled int
+		var emailVerified, totpEnabled, enabled int
 		if err := rows.Scan(
-			&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.Role,
+			&u.ID, &u.Username, &u.DisplayName, &u.Email, &emailVerified, &u.PasswordHash, &u.Role,
 			&u.TOTPSecretEnc, &totpEnabled, &u.RecoveryCodesJSON, &enabled,
 			&u.CreatedAt, &u.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
+		u.EmailVerified = emailVerified != 0
 		u.TOTPEnabled = totpEnabled != 0
 		u.Enabled = enabled != 0
 		list = append(list, u)
@@ -107,12 +129,16 @@ FROM users ORDER BY id ASC`)
 	return list, rows.Err()
 }
 
-// UpdateUser 更新用户基础信息（角色、显示名、启用状态）
+// UpdateUser 更新用户基础信息（角色、显示名、邮箱、启用状态）
 func (s *Store) UpdateUser(ctx context.Context, u *models.User) error {
 	now := time.Now().UTC()
+	u.Email = normalizeEmail(u.Email)
+	if u.Email == "" {
+		u.EmailVerified = false
+	}
 	res, err := s.db.ExecContext(ctx, `
-UPDATE users SET display_name = ?, role = ?, enabled = ?, updated_at = ? WHERE id = ?`,
-		u.DisplayName, u.Role, boolToInt(u.Enabled), now, u.ID)
+UPDATE users SET display_name = ?, email = ?, email_verified = ?, role = ?, enabled = ?, updated_at = ? WHERE id = ?`,
+		u.DisplayName, u.Email, boolToInt(u.EmailVerified), u.Role, boolToInt(u.Enabled), now, u.ID)
 	if err != nil {
 		return err
 	}
@@ -121,6 +147,20 @@ UPDATE users SET display_name = ?, role = ?, enabled = ?, updated_at = ? WHERE i
 		return ErrNotFound
 	}
 	u.UpdatedAt = now
+	return nil
+}
+
+// SetUserEmailVerified 更新用户邮箱验证标记
+func (s *Store) SetUserEmailVerified(ctx context.Context, userID int64, verified bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET email_verified = ?, updated_at = ? WHERE id = ?`,
+		boolToInt(verified), time.Now().UTC(), userID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
 	return nil
 }
 
@@ -184,15 +224,15 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`,
 func (s *Store) GetSession(ctx context.Context, tokenHash string) (*models.Session, *models.User, error) {
 	var sess models.Session
 	var u models.User
-	var pending2FA, totpEnabled, enabled int
+	var pending2FA, emailVerified, totpEnabled, enabled int
 	err := s.db.QueryRowContext(ctx, `
 SELECT s.token_hash, s.user_id, s.pending_2fa, s.client_ip, s.user_agent, s.expires_at, s.created_at,
-       u.id, u.username, u.display_name, u.password_hash, u.role, u.totp_secret_enc, u.totp_enabled, u.recovery_codes_json, u.enabled, u.created_at, u.updated_at
+       u.id, u.username, u.display_name, u.email, u.email_verified, u.password_hash, u.role, u.totp_secret_enc, u.totp_enabled, u.recovery_codes_json, u.enabled, u.created_at, u.updated_at
 FROM sessions s
 JOIN users u ON u.id = s.user_id
 WHERE s.token_hash = ? AND s.expires_at > ?`, tokenHash, time.Now().UTC()).Scan(
 		&sess.TokenHash, &sess.UserID, &pending2FA, &sess.ClientIP, &sess.UserAgent, &sess.ExpiresAt, &sess.CreatedAt,
-		&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.Role, &u.TOTPSecretEnc, &totpEnabled, &u.RecoveryCodesJSON, &enabled, &u.CreatedAt, &u.UpdatedAt,
+		&u.ID, &u.Username, &u.DisplayName, &u.Email, &emailVerified, &u.PasswordHash, &u.Role, &u.TOTPSecretEnc, &totpEnabled, &u.RecoveryCodesJSON, &enabled, &u.CreatedAt, &u.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrNotFound
@@ -201,6 +241,7 @@ WHERE s.token_hash = ? AND s.expires_at > ?`, tokenHash, time.Now().UTC()).Scan(
 		return nil, nil, err
 	}
 	sess.Pending2FA = pending2FA != 0
+	u.EmailVerified = emailVerified != 0
 	u.TOTPEnabled = totpEnabled != 0
 	u.Enabled = enabled != 0
 	return &sess, &u, nil

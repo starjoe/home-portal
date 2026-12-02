@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"testing"
 	"time"
 
@@ -144,5 +146,99 @@ func TestStoreAuditPagination(t *testing.T) {
 	logs, total, err := s.QueryAuditLogs(ctx, AuditQueryFilter{Status: models.AuditFailed, Page: 1, PageSize: 10})
 	if err != nil || total != 1 || len(logs) != 1 || logs[0].Action != "auth.login" {
 		t.Fatalf("QueryAuditLogs unexpected: total=%d len=%d err=%v", total, len(logs), err)
+	}
+}
+
+func TestStoreEmailUniquenessAndVerificationCodes(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+
+	// 多个空邮箱用户互不冲突
+	for _, uname := range []string{"u1", "u2"} {
+		if err := s.CreateUser(ctx, &models.User{
+			Username:     uname,
+			PasswordHash: "$argon2id$v=19$m=65536,t=3,p=2$abc$def",
+			Role:         models.RoleMember,
+			Enabled:      true,
+		}); err != nil {
+			t.Fatalf("expected empty email users to succeed, got %v", err)
+		}
+	}
+
+	// 非空邮箱唯一性约束（不区分大小写）
+	if err := s.CreateUser(ctx, &models.User{
+		Username:      "u3",
+		Email:         "Alice@Example.COM",
+		EmailVerified: true,
+		PasswordHash:  "$argon2id$v=19$m=65536,t=3,p=2$abc$def",
+		Role:          models.RoleMember,
+		Enabled:       true,
+	}); err != nil {
+		t.Fatalf("create user with email failed: %v", err)
+	}
+	if err := s.CreateUser(ctx, &models.User{
+		Username:     "u4",
+		Email:        "alice@example.com",
+		PasswordHash: "$argon2id$v=19$m=65536,t=3,p=2$abc$def",
+		Role:         models.RoleMember,
+		Enabled:      true,
+	}); err == nil {
+		t.Fatalf("expected duplicate email error")
+	}
+
+	gotByEmail, err := s.GetUserByEmail(ctx, " ALICE@example.com ")
+	if err != nil || gotByEmail.Username != "u3" || !gotByEmail.EmailVerified {
+		t.Fatalf("GetUserByEmail failed: user=%+v err=%v", gotByEmail, err)
+	}
+
+	hashStr := func(raw string) string {
+		sum := sha256.Sum256([]byte(raw))
+		return hex.EncodeToString(sum[:])
+	}
+
+	now := time.Now().UTC()
+	rec := &models.EmailVerificationCode{
+		Email:     "bob@example.com",
+		Purpose:   models.VerifyPurposeRegister,
+		CodeHash:  hashStr("123456"),
+		ClientIP:  "192.168.1.50",
+		ExpiresAt: now.Add(10 * time.Minute),
+	}
+	if err := s.CreateEmailVerificationCode(ctx, rec); err != nil {
+		t.Fatalf("CreateEmailVerificationCode failed: %v", err)
+	}
+
+	// 60s 内再次申请应被限流
+	if wait, _, rErr := s.CheckEmailCodeRateLimit(ctx, "bob@example.com", models.VerifyPurposeRegister, "192.168.1.50", now.Add(10*time.Second)); rErr != nil || wait <= 0 {
+		t.Fatalf("expected cooldown rate limit, got wait=%d err=%v", wait, rErr)
+	}
+
+	// 错误验证码累计 5 次后失效锁定
+	for i := 0; i < 5; i++ {
+		if err := s.VerifyAndConsumeEmailCode(ctx, "bob@example.com", models.VerifyPurposeRegister, hashStr("000000"), now.Add(time.Minute)); err == nil {
+			t.Fatalf("expected error on wrong code attempt %d", i+1)
+		}
+	}
+	// 即使第 6 次输入正确也应因超限锁死失败
+	if err := s.VerifyAndConsumeEmailCode(ctx, "bob@example.com", models.VerifyPurposeRegister, hashStr("123456"), now.Add(time.Minute)); err == nil {
+		t.Fatalf("expected locked out verification code to fail")
+	}
+
+	// 重新签发新码并成功单次消费
+	rec2 := &models.EmailVerificationCode{
+		Email:     "bob@example.com",
+		Purpose:   models.VerifyPurposeRegister,
+		CodeHash:  hashStr("654321"),
+		ClientIP:  "192.168.1.50",
+		ExpiresAt: now.Add(10 * time.Minute),
+	}
+	if err := s.CreateEmailVerificationCode(ctx, rec2); err != nil {
+		t.Fatalf("CreateEmailVerificationCode 2 failed: %v", err)
+	}
+	if err := s.VerifyAndConsumeEmailCode(ctx, "bob@example.com", models.VerifyPurposeRegister, hashStr("654321"), now.Add(time.Minute)); err != nil {
+		t.Fatalf("expected valid code to pass, got %v", err)
+	}
+	if err := s.VerifyAndConsumeEmailCode(ctx, "bob@example.com", models.VerifyPurposeRegister, hashStr("654321"), now.Add(time.Minute)); err == nil {
+		t.Fatalf("expected single-use code reuse to fail")
 	}
 }

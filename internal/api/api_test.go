@@ -7,12 +7,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"homelab-portal/internal/acme"
 	"homelab-portal/internal/config"
 	appcrypto "homelab-portal/internal/crypto"
+	"homelab-portal/internal/mail"
 	"homelab-portal/internal/models"
 	"homelab-portal/internal/nginx"
 	"homelab-portal/internal/orchestrator"
@@ -313,5 +317,359 @@ func TestAdminPageLANGuardAndAccessLogEndpoints(t *testing.T) {
 	h.ServeHTTP(wClear, reqClear)
 	if wClear.Code != http.StatusOK {
 		t.Fatalf("clear access logs failed: %d %s", wClear.Code, wClear.Body.String())
+	}
+}
+
+type sentMailRecord struct {
+	cfg mail.SMTPConfig
+	msg mail.Message
+}
+
+type mockMailSender struct {
+	mu   sync.Mutex
+	sent []sentMailRecord
+}
+
+func (m *mockMailSender) Send(_ context.Context, cfg mail.SMTPConfig, msg mail.Message) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sent = append(m.sent, sentMailRecord{cfg: cfg, msg: msg})
+	return nil
+}
+
+func (m *mockMailSender) LastCode() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.sent) == 0 {
+		return ""
+	}
+	re := regexp.MustCompile(`\b(\d{6})\b`)
+	matches := re.FindStringSubmatch(m.sent[len(m.sent)-1].msg.TextBody)
+	if len(matches) < 2 {
+		return ""
+	}
+	return matches[1]
+}
+
+func (m *mockMailSender) Count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.sent)
+}
+
+func setupTestServerWithMailer(t *testing.T) (http.Handler, *store.Store, *appcrypto.Cipher, *mockMailSender) {
+	t.Helper()
+	dir := t.TempDir()
+	cfg := config.Load()
+	cfg.NginxConfDir = filepath.Join(dir, "conf.d")
+	cfg.NginxStreamDir = filepath.Join(dir, "stream.d")
+	cfg.TrustedProxies = []string{"127.0.0.1"}
+
+	st, err := store.Open(":memory:", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	cipher, _ := appcrypto.NewCipher(make([]byte, 32))
+	nginxMgr := nginx.NewManager(cfg.NginxConfDir, cfg.NginxStreamDir, &noopNginxExec{}, true)
+	acmeMgr := acme.NewManager(st, cipher, filepath.Join(dir, "certs"), filepath.Join(dir, "acme"))
+	rf := &router.DefaultFactory{Cipher: cipher}
+	orch := orchestrator.New(st, nginxMgr, acmeMgr, rf)
+	sched := scheduler.New(st, acmeMgr, nginxMgr, orch)
+	mailer := &mockMailSender{}
+
+	handler := NewRouterWithMailer(cfg, st, cipher, nginxMgr, acmeMgr, rf, orch, sched, mailer)
+	return handler, st, cipher, mailer
+}
+
+func doJSONReq(h http.Handler, method, target, remoteAddr string, body any, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	var raw []byte
+	if body != nil {
+		raw, _ = json.Marshal(body)
+	}
+	req := httptest.NewRequest(method, target, bytes.NewReader(raw))
+	req.RemoteAddr = remoteAddr
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for _, ck := range cookies {
+		req.AddCookie(ck)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}
+
+func TestRegistrationToggleEmailVerifyAndPasswordReset(t *testing.T) {
+	h, st, _, mailer := setupTestServerWithMailer(t)
+	lanIP := "192.168.1.50:12345"
+
+	// 1. 初始化管理员
+	wSetup := doJSONReq(h, http.MethodPost, "/api/auth/setup", lanIP, map[string]any{
+		"username": "admin",
+		"email":    "admin@example.com",
+		"password": "Admin#2026",
+	})
+	if wSetup.Code != http.StatusOK {
+		t.Fatalf("setup failed: %d %s", wSetup.Code, wSetup.Body.String())
+	}
+	adminCookies := wSetup.Result().Cookies()
+
+	// 2. 默认关闭注册，/api/auth/status 与注册请求均应体现关闭状态
+	wStatus := doJSONReq(h, http.MethodGet, "/api/auth/status", lanIP, nil)
+	var statusResp struct {
+		RegistrationEnabled            bool `json:"registration_enabled"`
+		RegistrationRequireEmailVerify bool `json:"registration_require_email_verify"`
+		PasswordResetEnabled           bool `json:"password_reset_enabled"`
+	}
+	_ = json.Unmarshal(wStatus.Body.Bytes(), &statusResp)
+	if statusResp.RegistrationEnabled {
+		t.Fatalf("expected registration disabled by default")
+	}
+	if wRegClosed := doJSONReq(h, http.MethodPost, "/api/auth/register", lanIP, map[string]any{
+		"username": "bob", "password": "Bob#2026",
+	}); wRegClosed.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when registration disabled, got %d", wRegClosed.Code)
+	}
+
+	// 3. 管理员开启注册（暂不强制邮箱验证），并保存 SMTP 配置
+	wSave := doJSONReq(h, http.MethodPut, "/api/admin/settings", lanIP, map[string]any{
+		"site_title":                       "HomeLab",
+		"default_wan_https_port":           8443,
+		"admin_lan_only":                   true,
+		"admin_allow_cidrs":                "127.0.0.1/32,192.168.0.0/16",
+		"admin_deny_status":                403,
+		"registration_enabled":             true,
+		"registration_require_email_verify": false,
+		"password_reset_enabled":           true,
+		"smtp_enabled":                     true,
+		"smtp_host":                        "smtp.example.com",
+		"smtp_port":                        587,
+		"smtp_encryption":                  "starttls",
+		"smtp_username":                    "noreply@example.com",
+		"smtp_password":                    "SuperSecretSMTP#1",
+		"smtp_from_email":                  "noreply@example.com",
+	}, adminCookies...)
+	if wSave.Code != http.StatusOK {
+		t.Fatalf("save settings failed: %d %s", wSave.Code, wSave.Body.String())
+	}
+
+	// 验证审计日志绝不泄露明文 SMTP 密码
+	logs, _, _ := st.QueryAuditLogs(context.Background(), store.AuditQueryFilter{Action: "settings.update", Page: 1, PageSize: 5})
+	if len(logs) == 0 || strings.Contains(logs[0].DetailJSON, "SuperSecretSMTP#1") {
+		t.Fatalf("audit log missing or leaked smtp_password: %+v", logs)
+	}
+
+	// 再次保存留空密码时不能覆盖旧密码，并测试 SMTP 测试接口
+	wSaveKeep := doJSONReq(h, http.MethodPut, "/api/admin/settings", lanIP, map[string]any{
+		"site_title":                       "HomeLab",
+		"default_wan_https_port":           8443,
+		"admin_lan_only":                   true,
+		"admin_allow_cidrs":                "127.0.0.1/32,192.168.0.0/16",
+		"admin_deny_status":                403,
+		"registration_enabled":             true,
+		"registration_require_email_verify": false,
+		"password_reset_enabled":           true,
+		"smtp_enabled":                     true,
+		"smtp_host":                        "smtp.example.com",
+		"smtp_port":                        587,
+		"smtp_encryption":                  "starttls",
+		"smtp_username":                    "noreply@example.com",
+		"smtp_from_email":                  "noreply@example.com",
+	}, adminCookies...)
+	if wSaveKeep.Code != http.StatusOK {
+		t.Fatalf("save settings keep password failed: %d", wSaveKeep.Code)
+	}
+	savedSettings, _ := st.GetSettings(context.Background())
+	if !savedSettings.HasSMTPPassword {
+		t.Fatalf("expected smtp password preserved when omitted")
+	}
+
+	wTestSMTP := doJSONReq(h, http.MethodPost, "/api/admin/settings/smtp-test", lanIP, map[string]any{
+		"to_email": "admin@example.com",
+	}, adminCookies...)
+	if wTestSMTP.Code != http.StatusOK || mailer.Count() != 1 {
+		t.Fatalf("smtp test failed: code=%d count=%d body=%s", wTestSMTP.Code, mailer.Count(), wTestSMTP.Body.String())
+	}
+
+	// 4. 开启注册（不要求邮箱验证）注册新用户 bob，角色必须为 member 且无权访问 admin
+	wRegBob := doJSONReq(h, http.MethodPost, "/api/auth/register", lanIP, map[string]any{
+		"username": "bob", "display_name": "Bob", "password": "Bob#2026",
+	})
+	if wRegBob.Code != http.StatusOK {
+		t.Fatalf("register bob failed: %d %s", wRegBob.Code, wRegBob.Body.String())
+	}
+	bobCookies := wRegBob.Result().Cookies()
+	wBobAdmin := doJSONReq(h, http.MethodGet, "/api/admin/dashboard", lanIP, nil, bobCookies...)
+	if wBobAdmin.Code != http.StatusForbidden {
+		t.Fatalf("expected member bob forbidden on admin endpoint, got %d", wBobAdmin.Code)
+	}
+
+	// 5. 开启强制邮箱验证注册，校验无码拒绝 -> 发码 -> 冷却限流 -> 注册成功 -> 邮箱登录
+	savedSettings.RegistrationRequireEmailVerify = true
+	_ = st.SaveSettings(context.Background(), savedSettings)
+
+	if wNoCode := doJSONReq(h, http.MethodPost, "/api/auth/register", lanIP, map[string]any{
+		"username": "alice", "email": "alice@example.com", "password": "Alice#2026",
+	}); wNoCode.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 without email code, got %d", wNoCode.Code)
+	}
+
+	wSendCode := doJSONReq(h, http.MethodPost, "/api/auth/register/send-code", lanIP, map[string]any{
+		"email": "alice@example.com",
+	})
+	if wSendCode.Code != http.StatusOK {
+		t.Fatalf("send register code failed: %d %s", wSendCode.Code, wSendCode.Body.String())
+	}
+	code := mailer.LastCode()
+	if len(code) != 6 {
+		t.Fatalf("expected 6-digit code in email, got %q", code)
+	}
+
+	// 冷却期内再次发送应返回 429
+	if wRate := doJSONReq(h, http.MethodPost, "/api/auth/register/send-code", lanIP, map[string]any{
+		"email": "alice@example.com",
+	}); wRate.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 on immediate resend, got %d", wRate.Code)
+	}
+
+	// 提交正确验证码注册 alice
+	wRegAlice := doJSONReq(h, http.MethodPost, "/api/auth/register", lanIP, map[string]any{
+		"username": "alice", "email": "alice@example.com", "password": "Alice#2026", "code": code,
+	})
+	if wRegAlice.Code != http.StatusOK {
+		t.Fatalf("register alice with code failed: %d %s", wRegAlice.Code, wRegAlice.Body.String())
+	}
+	aliceUser, _ := st.GetUserByUsername(context.Background(), "alice")
+	if aliceUser == nil || !aliceUser.EmailVerified || aliceUser.Role != models.RoleMember {
+		t.Fatalf("unexpected alice user: %+v", aliceUser)
+	}
+	aliceOldCookies := wRegAlice.Result().Cookies()
+
+	// 支持使用邮箱登录
+	wEmailLogin := doJSONReq(h, http.MethodPost, "/api/auth/login", lanIP, map[string]any{
+		"username": "ALICE@EXAMPLE.COM", "password": "Alice#2026",
+	})
+	if wEmailLogin.Code != http.StatusOK {
+		t.Fatalf("login by email failed: %d %s", wEmailLogin.Code, wEmailLogin.Body.String())
+	}
+
+	// 6. 忘记密码流程：不存在邮箱返回 200 且不发信（防枚举）
+	beforeCount := mailer.Count()
+	wGhost := doJSONReq(h, http.MethodPost, "/api/auth/password-reset/send-code", lanIP, map[string]any{
+		"email": "nobody@example.com",
+	})
+	if wGhost.Code != http.StatusOK || mailer.Count() != beforeCount {
+		t.Fatalf("expected 200 and no mail sent for unknown email, got code=%d mailCount=%d/%d", wGhost.Code, mailer.Count(), beforeCount)
+	}
+
+	// 为 alice 发送重置密码验证码
+	wResetSend := doJSONReq(h, http.MethodPost, "/api/auth/password-reset/send-code", lanIP, map[string]any{
+		"email": "alice@example.com",
+	})
+	if wResetSend.Code != http.StatusOK {
+		t.Fatalf("send password reset code failed: %d %s", wResetSend.Code, wResetSend.Body.String())
+	}
+	resetCode := mailer.LastCode()
+
+	wResetConfirm := doJSONReq(h, http.MethodPost, "/api/auth/password-reset/confirm", lanIP, map[string]any{
+		"email":        "alice@example.com",
+		"code":         resetCode,
+		"new_password": "AliceNew#2026",
+	})
+	if wResetConfirm.Code != http.StatusOK {
+		t.Fatalf("confirm password reset failed: %d %s", wResetConfirm.Code, wResetConfirm.Body.String())
+	}
+
+	// 旧会话应已被全部吊销
+	wOldPref := doJSONReq(h, http.MethodGet, "/api/portal/prefs", lanIP, nil, aliceOldCookies...)
+	if wOldPref.Code != http.StatusUnauthorized {
+		t.Fatalf("expected old session revoked after password reset, got %d", wOldPref.Code)
+	}
+	// 旧密码失效，新密码生效
+	if wOldLogin := doJSONReq(h, http.MethodPost, "/api/auth/login", lanIP, map[string]any{
+		"username": "alice", "password": "Alice#2026",
+	}); wOldLogin.Code != http.StatusUnauthorized {
+		t.Fatalf("expected old password rejected, got %d", wOldLogin.Code)
+	}
+	if wNewLogin := doJSONReq(h, http.MethodPost, "/api/auth/login", lanIP, map[string]any{
+		"username": "alice", "password": "AliceNew#2026",
+	}); wNewLogin.Code != http.StatusOK {
+		t.Fatalf("expected new password login success, got %d", wNewLogin.Code)
+	}
+}
+
+func TestNginxManualConfigAndMultiEndpointPreviewAPI(t *testing.T) {
+	h, _, _, _ := setupTestServerWithMailer(t)
+	lanIP := "192.168.1.50:12345"
+
+	wSetup := doJSONReq(h, http.MethodPost, "/api/auth/setup", lanIP, map[string]any{
+		"username": "admin",
+		"password": "Admin#2026",
+	})
+	if wSetup.Code != http.StatusOK {
+		t.Fatalf("setup failed: %d", wSetup.Code)
+	}
+	adminCookies := wSetup.Result().Cookies()
+
+	// 1. 测试多业务组 PreviewNginx
+	wPrev := doJSONReq(h, http.MethodPost, "/api/admin/services/preview-nginx", lanIP, map[string]any{
+		"name":       "MailSuite",
+		"expose_wan": true,
+		"endpoints": []map[string]any{
+			{
+				"name":           "Webmail",
+				"is_primary":     true,
+				"protocol":       "l7",
+				"domain":         "mail.home.example.com",
+				"wan_port":       443,
+				"listen_port":    8443,
+				"upstream_host":  "192.168.1.80",
+				"upstream_port":  8080,
+				"force_https":    true,
+				"real_ip_enabled": true,
+			},
+			{
+				"name":          "MailL4",
+				"protocol":      "l4",
+				"l4_proto":      "tcp",
+				"wan_port":      25,
+				"listen_port":   25,
+				"upstream_host": "192.168.1.80",
+				"upstream_port": 25,
+			},
+		},
+	}, adminCookies...)
+	if wPrev.Code != http.StatusOK {
+		t.Fatalf("preview multi-endpoint failed: %d %s", wPrev.Code, wPrev.Body.String())
+	}
+	var prevResp struct {
+		Config string `json:"config"`
+	}
+	_ = json.Unmarshal(wPrev.Body.Bytes(), &prevResp)
+	if !strings.Contains(prevResp.Config, "mail.home.example.com") || !strings.Contains(prevResp.Config, "listen 25;") {
+		t.Fatalf("unexpected multi-endpoint preview:\n%s", prevResp.Config)
+	}
+
+	// 2. 测试手动创建、修改、查询与删除自定义 Nginx 配置
+	wCreate := doJSONReq(h, http.MethodPut, "/api/admin/nginx/configs", lanIP, map[string]any{
+		"layer":   "l7",
+		"name":    "custom_api.conf",
+		"content": "server {\n    listen 8089;\n}\n",
+		"create":  true,
+	}, adminCookies...)
+	if wCreate.Code != http.StatusOK {
+		t.Fatalf("create custom nginx config failed: %d %s", wCreate.Code, wCreate.Body.String())
+	}
+
+	wList := doJSONReq(h, http.MethodGet, "/api/admin/nginx/configs", lanIP, nil, adminCookies...)
+	if wList.Code != http.StatusOK || !strings.Contains(wList.Body.String(), "custom_api.conf") {
+		t.Fatalf("expected custom_api.conf in list: %d %s", wList.Code, wList.Body.String())
+	}
+
+	wDel := doJSONReq(h, http.MethodDelete, "/api/admin/nginx/configs?layer=l7&name=custom_api.conf", lanIP, nil, adminCookies...)
+	if wDel.Code != http.StatusOK {
+		t.Fatalf("delete custom nginx config failed: %d %s", wDel.Code, wDel.Body.String())
 	}
 }

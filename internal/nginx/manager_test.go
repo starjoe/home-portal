@@ -557,3 +557,135 @@ func TestRenderL7CrossPortMapping(t *testing.T) {
 		t.Fatalf("expected same-port config to keep X-Forwarded-Port $server_port;, got:\n%s", sameOut)
 	}
 }
+
+func TestRenderMultiEndpointsAndSaveDeleteRawConfig(t *testing.T) {
+	dir := t.TempDir()
+	confDir := filepath.Join(dir, "conf.d")
+	streamDir := filepath.Join(dir, "stream.d")
+	exec := &mockExecutor{}
+	mgr := NewManager(confDir, streamDir, exec, false)
+
+	certA := &models.Certificate{ID: 1, CertPath: "/tmp/a.crt", KeyPath: "/tmp/a.key"}
+	certB := &models.Certificate{ID: 2, CertPath: "/tmp/b.crt", KeyPath: "/tmp/b.key"}
+	certs := map[int64]*models.Certificate{1: certA, 2: certB}
+
+	mailSvc := &models.Service{
+		ID:        88,
+		Name:      "MailSuite",
+		ExposeWAN: true,
+		Endpoints: []models.ServiceEndpoint{
+			{
+				ID:               "webmail",
+				Name:             "Webmail",
+				IsPrimary:        true,
+				Protocol:         models.ProtocolL7,
+				Domain:           "mail.home.example.com",
+				WANPort:          443,
+				ListenPort:       8443,
+				UpstreamScheme:   "http",
+				UpstreamHost:     "192.168.1.50",
+				UpstreamPort:     8080,
+				CertID:           1,
+				ForceHTTPS:       true,
+				WebSocketEnabled: true,
+				RealIPEnabled:    true,
+			},
+			{
+				ID:               "admin",
+				Name:             "MailAdmin",
+				Protocol:         models.ProtocolL7,
+				Domain:           "mail-admin.home.example.com",
+				WANPort:          443,
+				ListenPort:       8443,
+				UpstreamScheme:   "https",
+				UpstreamHost:     "192.168.1.50",
+				UpstreamPort:     8443,
+				CertID:           2,
+				ForceHTTPS:       true,
+				WebSocketEnabled: false,
+				RealIPEnabled:    true,
+			},
+			{
+				ID:           "mail-l4",
+				Name:         "MailPorts",
+				Protocol:     models.ProtocolL4,
+				L4Proto:      models.L4ProtoTCP,
+				WANPort:      25,
+				ListenPort:   25,
+				UpstreamHost: "192.168.1.50",
+				UpstreamPort: 25,
+				ExtraPorts: []models.ServicePortMapping{
+					{Label: "IMAPS", Proto: models.L4ProtoTCP, WANPort: 993, ListenPort: 993, UpstreamPort: 993},
+				},
+			},
+		},
+	}
+
+	if _, err := mgr.ApplyServiceWithCerts(context.Background(), mailSvc, certs); err != nil {
+		t.Fatalf("ApplyServiceWithCerts failed: %v", err)
+	}
+	l7Bytes, err := os.ReadFile(filepath.Join(confDir, "app_88.conf"))
+	if err != nil {
+		t.Fatalf("read app_88.conf failed: %v", err)
+	}
+	l7Text := string(l7Bytes)
+	for _, want := range []string{
+		"server_name mail.home.example.com;",
+		"server_name mail-admin.home.example.com;",
+		"ssl_certificate /tmp/a.crt;",
+		"ssl_certificate /tmp/b.crt;",
+		"listen 8443 ssl;",
+	} {
+		if !strings.Contains(l7Text, want) {
+			t.Fatalf("expected multi-endpoint L7 config to contain %q, got:\n%s", want, l7Text)
+		}
+	}
+	l4Bytes, err := os.ReadFile(filepath.Join(streamDir, "app_88.conf"))
+	if err != nil {
+		t.Fatalf("read stream app_88.conf failed: %v", err)
+	}
+	l4Text := string(l4Bytes)
+	if !strings.Contains(l4Text, "listen 25;") || !strings.Contains(l4Text, "listen 993;") {
+		t.Fatalf("expected multi-endpoint L4 config to contain 25 and 993, got:\n%s", l4Text)
+	}
+
+	// ListConfigs 应标记 Managed 与 ServiceID
+	listed, err := mgr.ListConfigs()
+	if err != nil || len(listed) != 2 {
+		t.Fatalf("expected 2 listed files, got %+v err=%v", listed, err)
+	}
+	for _, f := range listed {
+		if !f.Managed || f.ServiceID != 88 {
+			t.Fatalf("expected managed ServiceID=88, got %+v", f)
+		}
+	}
+
+	// 手动保存自定义配置，并验证失败时自动回滚
+	created, err := mgr.SaveRawConfig(context.Background(), "l7", "custom_test.conf", "server {\n listen 8081;\n}\n", true)
+	if err != nil || created.Managed {
+		t.Fatalf("SaveRawConfig create failed: %+v err=%v", created, err)
+	}
+	exec.testErr = errors.New("syntax error on line 1")
+	if _, err := mgr.SaveRawConfig(context.Background(), "l7", "custom_test.conf", "bad syntax", false); err == nil {
+		t.Fatalf("expected SaveRawConfig to fail on nginx -t error")
+	}
+	exec.testErr = nil
+	afterRollback, _ := os.ReadFile(filepath.Join(confDir, "custom_test.conf"))
+	if !strings.Contains(string(afterRollback), "listen 8081;") {
+		t.Fatalf("expected custom_test.conf rolled back to original content, got %q", string(afterRollback))
+	}
+
+	// 非法文件名、顶层指令与删除 app_*.conf 均必须拦截
+	if _, err := mgr.SaveRawConfig(context.Background(), "l7", "../evil.conf", "server {}", false); err == nil {
+		t.Fatalf("expected path traversal rejection")
+	}
+	if _, err := mgr.SaveRawConfig(context.Background(), "l7", "custom_test.conf", "http { server {} }", false); err == nil {
+		t.Fatalf("expected top-level directive rejection")
+	}
+	if err := mgr.DeleteRawConfig(context.Background(), "l7", "app_88.conf"); err == nil {
+		t.Fatalf("expected app_88.conf direct deletion rejection")
+	}
+	if err := mgr.DeleteRawConfig(context.Background(), "l7", "custom_test.conf"); err != nil {
+		t.Fatalf("expected custom_test.conf deletion success, got %v", err)
+	}
+}

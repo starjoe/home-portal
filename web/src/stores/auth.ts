@@ -12,6 +12,10 @@ export const useAuthStore = defineStore('auth', () => {
   const isLAN = ref(true)
   const adminLanOnly = ref(true)
   const adminAllowed = ref(true)
+  const registrationEnabled = ref(false)
+  const registrationRequireEmailVerify = ref(false)
+  const emailVerificationEnabled = ref(false)
+  const passwordResetEnabled = ref(false)
 
   const isAdmin = computed(() => authenticated.value && user.value?.role === 'admin')
   const canAccessAdmin = computed(() => isAdmin.value && adminAllowed.value)
@@ -26,6 +30,10 @@ export const useAuthStore = defineStore('auth', () => {
     isLAN.value = status.is_lan
     adminLanOnly.value = status.admin_lan_only ?? true
     adminAllowed.value = status.admin_allowed ?? (!adminLanOnly.value || status.is_lan)
+    registrationEnabled.value = status.registration_enabled ?? false
+    registrationRequireEmailVerify.value = status.registration_require_email_verify ?? false
+    emailVerificationEnabled.value = status.email_verification_enabled ?? false
+    passwordResetEnabled.value = status.password_reset_enabled ?? false
     loaded.value = true
     return status
   }
@@ -47,6 +55,10 @@ export const useAuthStore = defineStore('auth', () => {
     isLAN,
     adminLanOnly,
     adminAllowed,
+    registrationEnabled,
+    registrationRequireEmailVerify,
+    emailVerificationEnabled,
+    passwordResetEnabled,
     isAdmin,
     canAccessAdmin,
     refresh,

@@ -96,6 +96,8 @@ CREATE TABLE IF NOT EXISTS users (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	username TEXT NOT NULL UNIQUE,
 	display_name TEXT NOT NULL DEFAULT '',
+	email TEXT NOT NULL DEFAULT '',
+	email_verified INTEGER NOT NULL DEFAULT 0,
 	password_hash TEXT NOT NULL,
 	role TEXT NOT NULL DEFAULT 'member',
 	totp_secret_enc TEXT NOT NULL DEFAULT '',
@@ -133,8 +135,35 @@ CREATE TABLE IF NOT EXISTS system_settings (
 	acme_ca TEXT NOT NULL DEFAULT 'letsencrypt',
 	default_dns_credential_id INTEGER NOT NULL DEFAULT 0,
 	default_portal_nav_json TEXT NOT NULL DEFAULT '',
+	registration_enabled INTEGER NOT NULL DEFAULT 0,
+	registration_require_email_verify INTEGER NOT NULL DEFAULT 0,
+	password_reset_enabled INTEGER NOT NULL DEFAULT 1,
+	smtp_enabled INTEGER NOT NULL DEFAULT 0,
+	smtp_host TEXT NOT NULL DEFAULT '',
+	smtp_port INTEGER NOT NULL DEFAULT 587,
+	smtp_encryption TEXT NOT NULL DEFAULT 'starttls',
+	smtp_username TEXT NOT NULL DEFAULT '',
+	smtp_password_enc TEXT NOT NULL DEFAULT '',
+	smtp_from_email TEXT NOT NULL DEFAULT '',
+	smtp_from_name TEXT NOT NULL DEFAULT '',
+	smtp_skip_tls_verify INTEGER NOT NULL DEFAULT 0,
 	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS email_verification_codes (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	email TEXT NOT NULL,
+	purpose TEXT NOT NULL,
+	code_hash TEXT NOT NULL,
+	client_ip TEXT NOT NULL DEFAULT '',
+	attempts INTEGER NOT NULL DEFAULT 0,
+	expires_at DATETIME NOT NULL,
+	used_at DATETIME,
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_email_codes_lookup ON email_verification_codes(email, purpose, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_email_codes_ip_created ON email_verification_codes(client_ip, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_email_codes_expires ON email_verification_codes(expires_at);
 
 CREATE TABLE IF NOT EXISTS dns_credentials (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -201,6 +230,7 @@ CREATE TABLE IF NOT EXISTS services (
 	upstream_scheme TEXT NOT NULL DEFAULT 'http',
 	extra_ports_json TEXT NOT NULL DEFAULT '[]',
 	path_routes_json TEXT NOT NULL DEFAULT '[]',
+	endpoints_json TEXT NOT NULL DEFAULT '[]',
 	cert_id INTEGER NOT NULL DEFAULT 0,
 	force_https INTEGER NOT NULL DEFAULT 1,
 	websocket_enabled INTEGER NOT NULL DEFAULT 1,
@@ -307,8 +337,41 @@ CREATE TABLE IF NOT EXISTS access_log_cursors (
 	if err := s.ensureColumn(ctx, "services", "path_routes_json", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
 		return fmt.Errorf("升级 services 表 path_routes_json 字段失败: %w", err)
 	}
+	if err := s.ensureColumn(ctx, "services", "endpoints_json", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+		return fmt.Errorf("升级 services 表 endpoints_json 字段失败: %w", err)
+	}
 	if err := s.ensureColumn(ctx, "system_settings", "default_portal_nav_json", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return fmt.Errorf("升级 system_settings 表 default_portal_nav_json 字段失败: %w", err)
+	}
+	if err := s.ensureColumn(ctx, "users", "email", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return fmt.Errorf("升级 users 表 email 字段失败: %w", err)
+	}
+	if err := s.ensureColumn(ctx, "users", "email_verified", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return fmt.Errorf("升级 users 表 email_verified 字段失败: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(email) WHERE email != '';`); err != nil {
+		return fmt.Errorf("创建 users.email 唯一索引失败: %w", err)
+	}
+	for _, col := range []struct {
+		name string
+		def  string
+	}{
+		{"registration_enabled", "INTEGER NOT NULL DEFAULT 0"},
+		{"registration_require_email_verify", "INTEGER NOT NULL DEFAULT 0"},
+		{"password_reset_enabled", "INTEGER NOT NULL DEFAULT 1"},
+		{"smtp_enabled", "INTEGER NOT NULL DEFAULT 0"},
+		{"smtp_host", "TEXT NOT NULL DEFAULT ''"},
+		{"smtp_port", "INTEGER NOT NULL DEFAULT 587"},
+		{"smtp_encryption", "TEXT NOT NULL DEFAULT 'starttls'"},
+		{"smtp_username", "TEXT NOT NULL DEFAULT ''"},
+		{"smtp_password_enc", "TEXT NOT NULL DEFAULT ''"},
+		{"smtp_from_email", "TEXT NOT NULL DEFAULT ''"},
+		{"smtp_from_name", "TEXT NOT NULL DEFAULT ''"},
+		{"smtp_skip_tls_verify", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		if err := s.ensureColumn(ctx, "system_settings", col.name, col.def); err != nil {
+			return fmt.Errorf("升级 system_settings 表 %s 字段失败: %w", col.name, err)
+		}
 	}
 
 	adminLANOnly := true

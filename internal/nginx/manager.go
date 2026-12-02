@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -64,13 +66,29 @@ func (e *OSExecutor) run(ctx context.Context, args ...string) (string, error) {
 	return output, nil
 }
 
-// ConfigFileInfo 描述一个由本系统托管的 Nginx 配置文件
+var (
+	managedAppFilePattern = regexp.MustCompile(`^app_(\d+)\.conf$`)
+	rawConfigNamePattern  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}\.conf$`)
+)
+
+// ConfigFileInfo 描述一个由本系统托管或自定义的 Nginx 配置文件
 type ConfigFileInfo struct {
-	Layer   string `json:"layer"` // l7 或 l4
-	Name    string `json:"name"`
-	Path    string `json:"path"`
-	Content string `json:"content"`
+	Layer     string `json:"layer"` // l7 或 l4
+	Name      string `json:"name"`
+	Path      string `json:"path"`
+	Content   string `json:"content"`
+	ServiceID int64  `json:"service_id,omitempty"`
+	Managed   bool   `json:"managed"`
 }
+
+// RawConfigError 携带 nginx -t / reload 原始输出，便于上层 API 原样返回排查细节
+type RawConfigError struct {
+	Err    error
+	Output string
+}
+
+func (e *RawConfigError) Error() string { return e.Err.Error() }
+func (e *RawConfigError) Unwrap() error { return e.Err }
 
 // Manager 负责配置文件隔离写入、预检、原子替换、自动回滚与热重载
 type Manager struct {
@@ -104,10 +122,21 @@ func (m *Manager) configPathFor(serviceID int64, protocol string) string {
 }
 
 // ApplyService 生成服务 Nginx 配置并执行原子替换、nginx -t 预检与平滑重载；任一步失败立即恢复旧配置。
-// 同时支持纯 L4 多端口以及 L7 + 附加 L4 端口混合写盘。
-// 返回的 rollback 函数供上层编排引擎在后续步骤（如路由器放行）失败时逆序回滚 Nginx 变更。
 func (m *Manager) ApplyService(ctx context.Context, svc *models.Service, cert *models.Certificate) (rollback func() error, err error) {
-	l7Conf, l4Conf, err := RenderServiceConfigs(svc, cert)
+	var certsByID map[int64]*models.Certificate
+	if cert != nil && cert.ID > 0 {
+		certsByID = map[int64]*models.Certificate{cert.ID: cert}
+	}
+	return m.applyServiceInternal(ctx, svc, certsByID, cert)
+}
+
+// ApplyServiceWithCerts 支持多业务组分别关联不同 SSL 证书，生成服务 Nginx 配置并执行原子替换、预检、重载与回滚。
+func (m *Manager) ApplyServiceWithCerts(ctx context.Context, svc *models.Service, certsByID map[int64]*models.Certificate) (rollback func() error, err error) {
+	return m.applyServiceInternal(ctx, svc, certsByID, nil)
+}
+
+func (m *Manager) applyServiceInternal(ctx context.Context, svc *models.Service, certsByID map[int64]*models.Certificate, fallbackCert *models.Certificate) (rollback func() error, err error) {
+	l7Conf, l4Conf, err := RenderServiceConfigsWithCerts(svc, certsByID, fallbackCert)
 	if err != nil {
 		return nil, err
 	}
@@ -274,11 +303,21 @@ func (m *Manager) ListConfigs() ([]ConfigFileInfo, error) {
 			if err != nil {
 				continue
 			}
+			var svcID int64
+			managed := false
+			if match := managedAppFilePattern.FindStringSubmatch(entry.Name()); len(match) == 2 {
+				if parsed, pErr := strconv.ParseInt(match[1], 10, 64); pErr == nil && parsed > 0 {
+					svcID = parsed
+					managed = true
+				}
+			}
 			result = append(result, ConfigFileInfo{
-				Layer:   layer,
-				Name:    entry.Name(),
-				Path:    fullPath,
-				Content: string(data),
+				Layer:     layer,
+				Name:      entry.Name(),
+				Path:      fullPath,
+				Content:   string(data),
+				ServiceID: svcID,
+				Managed:   managed,
 			})
 		}
 		return nil
@@ -291,6 +330,152 @@ func (m *Manager) ListConfigs() ([]ConfigFileInfo, error) {
 		return nil, err
 	}
 	return result, nil
+}
+
+// SaveRawConfig 手动写入或新建指定的 Nginx 配置文件（执行严格文件名与顶层指令校验、原子写盘、nginx -t 预检、reload，失败自动回滚）
+func (m *Manager) SaveRawConfig(ctx context.Context, layer, name, content string, createOnly bool) (*ConfigFileInfo, error) {
+	dir, normalizedLayer, err := m.resolveConfigDir(layer)
+	if err != nil {
+		return nil, err
+	}
+	cleanName, err := validateConfigFileName(name)
+	if err != nil {
+		return nil, err
+	}
+	if createOnly && strings.HasPrefix(cleanName, "app_") {
+		return nil, errors.New("自定义配置文件名不能以 app_ 开头（app_ 为应用编排保留前缀）")
+	}
+	if strings.TrimSpace(content) == "" {
+		return nil, errors.New("Nginx 配置内容不能为空")
+	}
+	if len(content) > 256*1024 {
+		return nil, errors.New("Nginx 配置文件大小不能超过 256KB")
+	}
+	if err := ValidateCustomSnippet(content); err != nil {
+		return nil, err
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	fullPath := filepath.Join(dir, cleanName)
+	backup, existed, err := readBackup(fullPath)
+	if err != nil {
+		return nil, err
+	}
+	if createOnly && existed {
+		return nil, fmt.Errorf("配置文件 %q 已存在", cleanName)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("创建 Nginx 配置目录失败: %w", err)
+	}
+	normalizedContent := strings.ReplaceAll(content, "\r\n", "\n")
+	if !strings.HasSuffix(normalizedContent, "\n") {
+		normalizedContent += "\n"
+	}
+	if err := writeAtomic(fullPath, []byte(normalizedContent)); err != nil {
+		_ = restoreFile(fullPath, backup, existed)
+		return nil, err
+	}
+
+	if out, tErr := m.exec.Test(ctx); tErr != nil {
+		_ = restoreFile(fullPath, backup, existed)
+		return nil, &RawConfigError{
+			Err:    fmt.Errorf("Nginx 配置语法预检失败（已自动回滚）: %w", tErr),
+			Output: out,
+		}
+	}
+	if out, rErr := m.exec.Reload(ctx); rErr != nil {
+		_ = restoreFile(fullPath, backup, existed)
+		return nil, &RawConfigError{
+			Err:    fmt.Errorf("Nginx 热重载失败（已自动回滚）: %w", rErr),
+			Output: out,
+		}
+	}
+
+	var svcID int64
+	managed := false
+	if match := managedAppFilePattern.FindStringSubmatch(cleanName); len(match) == 2 {
+		if parsed, pErr := strconv.ParseInt(match[1], 10, 64); pErr == nil && parsed > 0 {
+			svcID = parsed
+			managed = true
+		}
+	}
+	return &ConfigFileInfo{
+		Layer:     normalizedLayer,
+		Name:      cleanName,
+		Path:      fullPath,
+		Content:   normalizedContent,
+		ServiceID: svcID,
+		Managed:   managed,
+	}, nil
+}
+
+// DeleteRawConfig 安全删除自定义 Nginx 配置文件（禁止直接删除应用托管的 app_*.conf），并在校验或重载失败时回滚
+func (m *Manager) DeleteRawConfig(ctx context.Context, layer, name string) error {
+	dir, _, err := m.resolveConfigDir(layer)
+	if err != nil {
+		return err
+	}
+	cleanName, err := validateConfigFileName(name)
+	if err != nil {
+		return err
+	}
+	if strings.HasPrefix(cleanName, "app_") {
+		return errors.New("禁止直接删除应用编排生成的 app_*.conf（请通过应用服务页面停用或删除对应应用）")
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	fullPath := filepath.Join(dir, cleanName)
+	backup, existed, err := readBackup(fullPath)
+	if err != nil {
+		return err
+	}
+	if !existed {
+		return os.ErrNotExist
+	}
+	if err := os.Remove(fullPath); err != nil {
+		return err
+	}
+	if out, tErr := m.exec.Test(ctx); tErr != nil {
+		_ = restoreFile(fullPath, backup, existed)
+		return &RawConfigError{
+			Err:    fmt.Errorf("删除配置后 nginx -t 校验失败（已自动恢复）: %w", tErr),
+			Output: out,
+		}
+	}
+	if out, rErr := m.exec.Reload(ctx); rErr != nil {
+		_ = restoreFile(fullPath, backup, existed)
+		return &RawConfigError{
+			Err:    fmt.Errorf("删除配置后 Nginx 热重载失败（已自动恢复）: %w", rErr),
+			Output: out,
+		}
+	}
+	return nil
+}
+
+func (m *Manager) resolveConfigDir(layer string) (string, string, error) {
+	switch strings.ToLower(strings.TrimSpace(layer)) {
+	case models.ProtocolL7:
+		return m.confDir, models.ProtocolL7, nil
+	case models.ProtocolL4:
+		return m.streamDir, models.ProtocolL4, nil
+	default:
+		return "", "", fmt.Errorf("无效的配置层级 %q（仅支持 l7 或 l4）", layer)
+	}
+}
+
+func validateConfigFileName(name string) (string, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || strings.ContainsAny(trimmed, "/\\") || strings.Contains(trimmed, "..") {
+		return "", errors.New("配置文件名不合法")
+	}
+	if !rawConfigNamePattern.MatchString(trimmed) {
+		return "", errors.New("配置文件名必须以字母或数字开头，仅允许字母、数字、点、短横线与下划线，且以 .conf 结尾")
+	}
+	return trimmed, nil
 }
 
 // SyncAllServices 依据数据库最新服务与证书状态批量同步生成或清理 app_*.conf，并在失败时原子回滚全部变更
@@ -363,25 +548,33 @@ func (m *Manager) SyncAllServices(ctx context.Context, services []models.Service
 			continue
 		}
 
-		var cert *models.Certificate
-		if svc.Protocol == models.ProtocolL7 && svc.ForceHTTPS {
-			c := certsByID[svc.CertID]
+		certMissing := false
+		for _, ep := range svc.EffectiveEndpoints() {
+			if ep.Protocol != models.ProtocolL7 || !ep.ForceHTTPS {
+				continue
+			}
+			c := certsByID[ep.CertID]
 			if c == nil || c.CertPath == "" || c.KeyPath == "" {
 				warnings = append(warnings, fmt.Sprintf("服务「%s」缺少有效 SSL 证书配置，已跳过 Nginx 配置生成", svc.Name))
-				continue
+				certMissing = true
+				break
 			}
 			if _, sErr := os.Stat(c.CertPath); sErr != nil {
 				warnings = append(warnings, fmt.Sprintf("服务「%s」证书公钥文件不存在 (%s)，已跳过 Nginx 配置生成", svc.Name, c.CertPath))
-				continue
+				certMissing = true
+				break
 			}
 			if _, sErr := os.Stat(c.KeyPath); sErr != nil {
 				warnings = append(warnings, fmt.Sprintf("服务「%s」证书私钥文件不存在 (%s)，已跳过 Nginx 配置生成", svc.Name, c.KeyPath))
-				continue
+				certMissing = true
+				break
 			}
-			cert = c
+		}
+		if certMissing {
+			continue
 		}
 
-		l7Conf, l4Conf, rErr := RenderServiceConfigs(&svc, cert)
+		l7Conf, l4Conf, rErr := RenderServiceConfigsWithCerts(&svc, certsByID, nil)
 		if rErr != nil {
 			warnings = append(warnings, fmt.Sprintf("服务「%s」渲染 Nginx 配置失败，已跳过: %v", svc.Name, rErr))
 			continue

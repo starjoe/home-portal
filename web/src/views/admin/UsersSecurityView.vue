@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { UserPlus, Trash2, KeyRound, Lock } from 'lucide-vue-next'
+import { UserPlus, Trash2, KeyRound, Lock, Pencil } from 'lucide-vue-next'
 import { api, type User } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import TotpSetupModal from '@/components/TotpSetupModal.vue'
@@ -12,6 +12,7 @@ const auth = useAuthStore()
 const users = ref<User[]>([])
 const totpModalOpen = ref(false)
 const createModalOpen = ref(false)
+const editModalOpen = ref(false)
 const pwdModalOpen = ref(false)
 const disable2FAModalOpen = ref(false)
 const disablePwd = ref('')
@@ -22,9 +23,20 @@ const modalErr = ref('')
 const newUser = reactive({
   username: '',
   display_name: '',
+  email: '',
   password: '',
   role: 'member',
   enabled: true,
+})
+
+const editUserForm = reactive({
+  id: 0,
+  username: '',
+  display_name: '',
+  email: '',
+  role: 'member' as 'admin' | 'member',
+  enabled: true,
+  new_password: '',
 })
 
 const pwdForm = reactive({ old_password: '', new_password: '' })
@@ -33,6 +45,8 @@ const currentInitial = computed(() => {
   const name = auth.user?.display_name || auth.user?.username || 'A'
   return name.trim().charAt(0).toUpperCase()
 })
+
+const editingSelf = computed(() => editUserForm.id === auth.user?.id)
 
 async function loadUsers() {
   const res = await api.listUsers()
@@ -43,10 +57,23 @@ function openCreateModal() {
   modalErr.value = ''
   newUser.username = ''
   newUser.display_name = ''
+  newUser.email = ''
   newUser.password = ''
   newUser.role = 'member'
   newUser.enabled = true
   createModalOpen.value = true
+}
+
+function openEditModal(u: User) {
+  modalErr.value = ''
+  editUserForm.id = u.id
+  editUserForm.username = u.username
+  editUserForm.display_name = u.display_name
+  editUserForm.email = u.email || ''
+  editUserForm.role = u.role
+  editUserForm.enabled = u.enabled
+  editUserForm.new_password = ''
+  editModalOpen.value = true
 }
 
 function openPwdModal() {
@@ -67,10 +94,37 @@ async function handleCreateUser() {
   errMsg.value = ''
   msg.value = ''
   try {
-    await api.createUser(newUser)
+    await api.createUser({
+      ...newUser,
+      email: newUser.email.trim(),
+    })
     msg.value = L(`用户「${newUser.username}」已创建`, `User "${newUser.username}" created`)
     createModalOpen.value = false
     await loadUsers()
+  } catch (e: any) {
+    modalErr.value = e.message
+  }
+}
+
+async function handleEditUser() {
+  modalErr.value = ''
+  errMsg.value = ''
+  msg.value = ''
+  try {
+    const payload: Record<string, any> = {
+      display_name: editUserForm.display_name.trim(),
+      email: editUserForm.email.trim(),
+      role: editUserForm.role,
+      enabled: editUserForm.enabled,
+    }
+    if (!editingSelf.value && editUserForm.new_password.trim()) {
+      payload.new_password = editUserForm.new_password
+    }
+    await api.updateUser(editUserForm.id, payload)
+    editModalOpen.value = false
+    await auth.refresh()
+    await loadUsers()
+    msg.value = L(`用户「${editUserForm.username}」资料已更新`, `User "${editUserForm.username}" updated`)
   } catch (e: any) {
     modalErr.value = e.message
   }
@@ -133,7 +187,7 @@ onMounted(loadUsers)
     <div class="flex flex-wrap items-center justify-between gap-4">
       <div>
         <h1 class="text-xl font-bold tracking-tight text-zinc-100">{{ L('用户权限与双因素认证 (2FA)', 'Users & Two-Factor Authentication (2FA)') }}</h1>
-        <p class="mt-1 text-[13px] text-zinc-400">{{ L('管理家庭成员与管理员账号，建议所有管理员开启 TOTP 二次验证', 'Manage member and admin accounts; TOTP 2FA is recommended for all admins') }}</p>
+        <p class="mt-1 text-[13px] text-zinc-400">{{ L('管理家庭成员与管理员账号、绑定邮箱用于密码找回，建议所有管理员开启 TOTP 二次验证', 'Manage member and admin accounts, bind recovery emails, and enable TOTP 2FA for admins') }}</p>
       </div>
       <button type="button" @click="openCreateModal" class="hl-btn hl-btn-primary">
         <UserPlus class="h-4 w-4" aria-hidden="true" />
@@ -154,16 +208,21 @@ onMounted(loadUsers)
           <div class="flex flex-wrap items-center gap-2.5">
             <span class="text-base font-semibold text-zinc-100">{{ auth.user?.display_name || auth.user?.username }}</span>
             <span class="font-mono text-xs text-zinc-400">@{{ auth.user?.username }}</span>
+            <span v-if="auth.user?.email" class="font-mono text-xs text-zinc-300">· {{ auth.user.email }}</span>
             <span :class="['inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium', auth.user?.totp_enabled ? 'border-emerald-500/30 bg-emerald-500/12 text-emerald-300' : 'border-amber-500/30 bg-amber-500/12 text-amber-300']">
               <span :class="['h-1.5 w-1.5 rounded-full', auth.user?.totp_enabled ? 'bg-emerald-400' : 'bg-amber-400']" aria-hidden="true" />
               {{ auth.user?.totp_enabled ? L('2FA 已启用', '2FA Enabled') : L('2FA 未开启', '2FA Disabled') }}
             </span>
           </div>
-          <p class="mt-1 text-[13px] text-zinc-400">{{ L('保护路由器与反向代理控制权限，建议开启基于 TOTP 验证器的动态口令保护', 'Protect router and reverse proxy controls with TOTP authenticator codes') }}</p>
+          <p class="mt-1 text-[13px] text-zinc-400">{{ L('保护路由器与反向代理控制权限，建议绑定安全邮箱并开启 TOTP 验证器', 'Protect router and reverse proxy controls; bind a recovery email and enable TOTP 2FA') }}</p>
         </div>
       </div>
 
       <div class="flex flex-wrap items-center gap-2.5">
+        <button v-if="auth.user" type="button" @click="openEditModal(auth.user)" class="hl-btn hl-btn-secondary">
+          <Pencil class="h-4 w-4 text-sky-300" aria-hidden="true" />
+          <span>{{ L('编辑邮箱/资料', 'Edit Profile') }}</span>
+        </button>
         <button type="button" @click="openPwdModal" class="hl-btn hl-btn-secondary">
           <KeyRound class="h-4 w-4 text-sky-300" aria-hidden="true" />
           <span>{{ L('修改密码', 'Change Password') }}</span>
@@ -189,6 +248,7 @@ onMounted(loadUsers)
             <tr>
               <th scope="col">{{ L('用户名', 'Username') }}</th>
               <th scope="col">{{ L('显示名称', 'Display Name') }}</th>
+              <th scope="col">{{ L('邮箱', 'Email') }}</th>
               <th scope="col">{{ L('角色', 'Role') }}</th>
               <th scope="col">{{ L('2FA 状态', '2FA Status') }}</th>
               <th scope="col">{{ L('账号状态', 'Status') }}</th>
@@ -199,6 +259,10 @@ onMounted(loadUsers)
             <tr v-for="u in users" :key="u.id">
               <td class="font-semibold text-zinc-100 whitespace-nowrap">{{ u.username }}</td>
               <td class="text-zinc-300 whitespace-nowrap">{{ u.display_name }}</td>
+              <td class="whitespace-nowrap text-xs">
+                <span v-if="u.email" class="font-mono text-zinc-300">{{ u.email }}</span>
+                <span v-else class="text-zinc-500">{{ L('未绑定', 'Unbound') }}</span>
+              </td>
               <td class="whitespace-nowrap">
                 <span :class="['text-xs font-medium', u.role === 'admin' ? 'text-sky-300' : 'text-zinc-400']">
                   {{ u.role === 'admin' ? L('管理员', 'Admin') : L('家庭成员', 'Member') }}
@@ -211,14 +275,19 @@ onMounted(loadUsers)
                 <span :class="u.enabled ? 'text-emerald-300' : 'text-rose-300'">{{ u.enabled ? L('正常', 'Active') : L('已禁用', 'Disabled') }}</span>
               </td>
               <td class="text-right whitespace-nowrap">
-                <span v-if="u.id === auth.user?.id" class="text-xs text-zinc-500">{{ L('当前登录', 'Current') }}</span>
-                <div v-else class="inline-flex items-center gap-1.5">
-                  <button type="button" @click="toggleUser(u)" class="hl-btn hl-btn-secondary py-1 px-2.5 text-xs">
-                    {{ u.enabled ? L('禁用', 'Disable') : L('启用', 'Enable') }}
+                <div class="inline-flex items-center gap-1.5">
+                  <button type="button" @click="openEditModal(u)" class="hl-btn hl-btn-secondary py-1 px-2.5 text-xs">
+                    {{ L('编辑', 'Edit') }}
                   </button>
-                  <button type="button" @click="deleteUser(u)" class="rounded-lg p-1.5 text-zinc-400 hover:bg-rose-500/15 hover:text-rose-400 transition-colors duration-150 cursor-pointer" :aria-label="L(`删除用户 ${u.username}`, `Delete user ${u.username}`)" :title="L('删除用户', 'Delete user')">
-                    <Trash2 class="h-4 w-4" aria-hidden="true" />
-                  </button>
+                  <template v-if="u.id !== auth.user?.id">
+                    <button type="button" @click="toggleUser(u)" class="hl-btn hl-btn-secondary py-1 px-2.5 text-xs">
+                      {{ u.enabled ? L('禁用', 'Disable') : L('启用', 'Enable') }}
+                    </button>
+                    <button type="button" @click="deleteUser(u)" class="rounded-lg p-1.5 text-zinc-400 hover:bg-rose-500/15 hover:text-rose-400 transition-colors duration-150 cursor-pointer" :aria-label="L(`删除用户 ${u.username}`, `Delete user ${u.username}`)" :title="L('删除用户', 'Delete user')">
+                      <Trash2 class="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </template>
+                  <span v-else class="text-xs text-zinc-500 pl-1">{{ L('当前登录', 'Current') }}</span>
                 </div>
               </td>
             </tr>
@@ -247,6 +316,10 @@ onMounted(loadUsers)
           <input id="new-user-display" v-model="newUser.display_name" name="new_member_display" autocomplete="off" :placeholder="L('例如 家人A', 'e.g. Alex')" class="hl-input" />
         </div>
         <div>
+          <label for="new-user-email" class="hl-label">{{ L('邮箱（可选）', 'Email (optional)') }}</label>
+          <input id="new-user-email" v-model="newUser.email" name="new_member_email" type="email" autocomplete="off" spellcheck="false" placeholder="member@example.com" class="hl-input" />
+        </div>
+        <div>
           <label for="new-user-pass" class="hl-label">{{ L('初始密码（至少 6 位） *', 'Initial Password (min 6 chars) *') }}</label>
           <input id="new-user-pass" v-model="newUser.password" name="new_member_pass" autocomplete="new-password" type="password" minlength="6" required :placeholder="L('设置初始登录密码', 'Set initial password')" class="hl-input" />
         </div>
@@ -260,6 +333,37 @@ onMounted(loadUsers)
         <div class="flex justify-end gap-2.5 border-t pt-4" style="border-color: var(--hl-border);">
           <button type="button" @click="createModalOpen = false" class="hl-btn hl-btn-secondary">{{ L('取消', 'Cancel') }}</button>
           <button type="submit" class="hl-btn hl-btn-primary">{{ L('创建账号', 'Create User') }}</button>
+        </div>
+      </form>
+    </BaseDialog>
+
+    <!-- 原生弹窗：编辑用户资料 -->
+    <BaseDialog :open="editModalOpen" :title="L(`编辑账号 · ${editUserForm.username}`, `Edit User · ${editUserForm.username}`)" max-width-class="max-w-md" @close="editModalOpen = false">
+      <form @submit.prevent="handleEditUser" autocomplete="off" class="p-6 space-y-4">
+        <div v-if="modalErr" role="alert" class="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-[13px] text-rose-200">{{ modalErr }}</div>
+
+        <div>
+          <label for="edit-user-display" class="hl-label">{{ L('显示名称', 'Display Name') }}</label>
+          <input id="edit-user-display" v-model="editUserForm.display_name" autocomplete="off" autofocus class="hl-input" />
+        </div>
+        <div>
+          <label for="edit-user-email" class="hl-label">{{ L('绑定邮箱（留空则解绑）', 'Email (leave empty to unbind)') }}</label>
+          <input id="edit-user-email" v-model="editUserForm.email" type="email" autocomplete="off" spellcheck="false" placeholder="you@example.com" class="hl-input" />
+        </div>
+        <div v-if="!editingSelf">
+          <label for="edit-user-role" class="hl-label">{{ L('角色权限', 'Role') }}</label>
+          <select id="edit-user-role" v-model="editUserForm.role" class="hl-select">
+            <option value="member">{{ L('家庭成员 (Member)', 'Member') }}</option>
+            <option value="admin">{{ L('管理员 (Admin)', 'Admin') }}</option>
+          </select>
+        </div>
+        <div v-if="!editingSelf">
+          <label for="edit-user-pwd" class="hl-label">{{ L('重置登录密码（可选，留空不变）', 'Reset Password (optional)') }}</label>
+          <input id="edit-user-pwd" v-model="editUserForm.new_password" type="password" minlength="6" autocomplete="new-password" :placeholder="L('输入至少 6 位新密码', 'Min 6 chars')" class="hl-input" />
+        </div>
+        <div class="flex justify-end gap-2.5 border-t pt-4" style="border-color: var(--hl-border);">
+          <button type="button" @click="editModalOpen = false" class="hl-btn hl-btn-secondary">{{ L('取消', 'Cancel') }}</button>
+          <button type="submit" class="hl-btn hl-btn-primary">{{ L('保存修改', 'Save Changes') }}</button>
         </div>
       </form>
     </BaseDialog>

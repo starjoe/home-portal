@@ -86,6 +86,8 @@ type UserBackup struct {
 	ID                int64     `json:"id"`
 	Username          string    `json:"username"`
 	DisplayName       string    `json:"display_name"`
+	Email             string    `json:"email,omitempty"`
+	EmailVerified     bool      `json:"email_verified,omitempty"`
 	PasswordHash      string    `json:"password_hash,omitempty"`
 	Role              string    `json:"role"`
 	TOTPSecret        string    `json:"totp_secret,omitempty"`
@@ -150,16 +152,17 @@ type ACMEFileBackup struct {
 
 // Payload 保存完整（已解密）的备份业务数据
 type Payload struct {
-	Settings       *models.SystemSettings `json:"settings,omitempty"`
-	Users          []UserBackup           `json:"users,omitempty"`
-	PortalPrefs    []PortalPrefBackup     `json:"portal_prefs,omitempty"`
-	DNSCredentials []DNSCredentialBackup  `json:"dns_credentials,omitempty"`
-	Certificates   []CertificateBackup    `json:"certificates,omitempty"`
-	Routers        []RouterBackup         `json:"routers,omitempty"`
-	Services       []models.Service       `json:"services,omitempty"`
-	ManagedRules   []models.ManagedRule   `json:"managed_rules,omitempty"`
-	ACMEFiles      []ACMEFileBackup       `json:"acme_files,omitempty"`
-	AuditLogs      []models.AuditLog      `json:"audit_logs,omitempty"`
+	Settings          *models.SystemSettings `json:"settings,omitempty"`
+	SMTPPasswordPlain string                 `json:"smtp_password_plain,omitempty"`
+	Users             []UserBackup           `json:"users,omitempty"`
+	PortalPrefs       []PortalPrefBackup     `json:"portal_prefs,omitempty"`
+	DNSCredentials    []DNSCredentialBackup  `json:"dns_credentials,omitempty"`
+	Certificates      []CertificateBackup    `json:"certificates,omitempty"`
+	Routers           []RouterBackup         `json:"routers,omitempty"`
+	Services          []models.Service       `json:"services,omitempty"`
+	ManagedRules      []models.ManagedRule   `json:"managed_rules,omitempty"`
+	ACMEFiles         []ACMEFileBackup       `json:"acme_files,omitempty"`
+	AuditLogs         []models.AuditLog      `json:"audit_logs,omitempty"`
 }
 
 // ExportOptions 控制备份导出内容与加密保护方式
@@ -294,6 +297,13 @@ func (m *Manager) Export(ctx context.Context, opts ExportOptions) (*Envelope, []
 
 	if opts.IncludeSettings && snap.Settings != nil {
 		settingsCopy := *snap.Settings
+		if opts.IncludeSecrets && snap.Settings.SMTPPasswordEnc != "" && m.cipher != nil {
+			if plain, dErr := m.cipher.Decrypt(snap.Settings.SMTPPasswordEnc); dErr == nil && plain != "" {
+				payload.SMTPPasswordPlain = plain
+			}
+		}
+		settingsCopy.SMTPPasswordEnc = ""
+		settingsCopy.HasSMTPPassword = false
 		payload.Settings = &settingsCopy
 	}
 
@@ -304,6 +314,8 @@ func (m *Manager) Export(ctx context.Context, opts ExportOptions) (*Envelope, []
 				ID:                u.ID,
 				Username:          u.Username,
 				DisplayName:       u.DisplayName,
+				Email:             u.Email,
+				EmailVerified:     u.EmailVerified,
 				PasswordHash:      u.PasswordHash,
 				Role:              u.Role,
 				TOTPEnabled:       u.TOTPEnabled,
@@ -563,16 +575,35 @@ func (m *Manager) Restore(ctx context.Context, raw []byte, opts RestoreOptions, 
 		result.PreBackupFilename = info.Filename
 	}
 
+	var restoredSettings *models.SystemSettings
+	if opts.RestoreSettings && payload.Settings != nil {
+		settingsCopy := *payload.Settings
+		settingsCopy.SMTPPasswordEnc = ""
+		if payload.SMTPPasswordPlain != "" {
+			if m.cipher == nil {
+				return nil, errors.New("当前实例加密器未初始化，无法重加密 SMTP 密码")
+			}
+			enc, eErr := m.cipher.Encrypt(payload.SMTPPasswordPlain)
+			if eErr != nil {
+				return nil, fmt.Errorf("重加密 SMTP 密码失败: %w", eErr)
+			}
+			settingsCopy.SMTPPasswordEnc = enc
+		} else if settingsCopy.SMTPEnabled {
+			result.Warnings = append(result.Warnings, "备份中的系统设置未包含 SMTP 明文密码，如需继续使用 SMTP 发信请在「系统设置」中重新填写授权码")
+		}
+		restoredSettings = &settingsCopy
+	}
+
 	txParams := store.RestoreTxParams{
 		Mode:               mode,
-		RestoreSettings:    opts.RestoreSettings && payload.Settings != nil,
+		RestoreSettings:    opts.RestoreSettings && restoredSettings != nil,
 		RestoreUsers:       opts.RestoreUsers,
 		RestorePortalPrefs: opts.RestorePortalPrefs,
 		RestoreServices:    opts.RestoreServices,
 		RestoreInfra:       opts.RestoreInfra,
 		RestoreAuditLogs:   opts.RestoreAuditLogs,
 		OverwriteExisting:  opts.OverwriteExisting,
-		Settings:           payload.Settings,
+		Settings:           restoredSettings,
 		Services:           payload.Services,
 		ManagedRules:       payload.ManagedRules,
 		AuditLogs:          payload.AuditLogs,
@@ -594,6 +625,8 @@ func (m *Manager) Restore(ctx context.Context, raw []byte, opts RestoreOptions, 
 				ID:                u.ID,
 				Username:          u.Username,
 				DisplayName:       u.DisplayName,
+				Email:             u.Email,
+				EmailVerified:     u.EmailVerified,
 				PasswordHash:      u.PasswordHash,
 				Role:              u.Role,
 				TOTPEnabled:       u.TOTPEnabled,

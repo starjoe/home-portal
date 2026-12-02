@@ -19,7 +19,7 @@ var (
 	bodySizePattern = regexp.MustCompile(`^[0-9]+[kKmMgG]?$`)
 )
 
-const l7Template = `# Managed by HomeLab Portal - Service #{{.Service.ID}} ({{.Service.Name}})
+const l7Template = `# Managed by HomeLab Portal - Service #{{.Service.ID}} ({{.Service.Name}}){{if .EndpointLabel}} - [{{.EndpointLabel}}]{{end}}
 {{- if .CrossPort }}
 # Port Mapping: WAN :{{.WANPort}} -> Nginx :{{.ListenPort}}
 {{- end }}
@@ -38,7 +38,7 @@ server {
     listen {{.ListenPort}};
     listen [::]:{{.ListenPort}};
 {{- end }}
-    server_name {{.Service.Domain}};
+    server_name {{.Domain}};
 {{- if .CrossPort }}
     absolute_redirect off;
 {{- end }}
@@ -52,7 +52,7 @@ server {
 {{ end }}
     location {{.LocationExpr}} {
         proxy_pass {{.ProxyPassTarget}};
-{{- if $.Service.RealIPEnabled }}
+{{- if $.RealIPEnabled }}
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -74,8 +74,8 @@ server {
 {{- end }}
 
     location / {
-        proxy_pass {{.UpstreamScheme}}://{{.Service.UpstreamHost}}:{{.Service.UpstreamPort}};
-{{- if .Service.RealIPEnabled }}
+        proxy_pass {{.UpstreamScheme}}://{{.UpstreamHost}}:{{.UpstreamPort}};
+{{- if .RealIPEnabled }}
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -85,7 +85,7 @@ server {
 {{- else }}
         proxy_set_header Host $http_host;
 {{- end }}
-{{- if .Service.WebSocketEnabled }}
+{{- if .WebSocketEnabled }}
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
@@ -143,15 +143,21 @@ type renderedPathRoute struct {
 
 type l7TemplateData struct {
 	Service           *models.Service
+	EndpointLabel     string
 	Cert              *models.Certificate
 	UseTLS            bool
 	CertPath          string
 	KeyPath           string
+	Domain            string
 	WANPort           int
 	ListenPort        int
 	CrossPort         bool
 	ForwardedPort     string
 	UpstreamScheme    string
+	UpstreamHost      string
+	UpstreamPort      int
+	WebSocketEnabled  bool
+	RealIPEnabled     bool
 	ClientMaxBodySize string
 	PathRoutes        []renderedPathRoute
 	CustomConfig      string
@@ -173,69 +179,83 @@ type l4MultiTemplateData struct {
 
 // RenderServiceConfig 根据服务配置与证书生成隔离的 Nginx 配置文本（若同时包含 L7 与附加 L4 端口则会合并展示）
 func RenderServiceConfig(svc *models.Service, cert *models.Certificate) (string, error) {
-	l7Conf, l4Conf, err := RenderServiceConfigs(svc, cert)
+	return RenderServiceConfigWithCerts(svc, nil, cert)
+}
+
+// RenderServiceConfigWithCerts 支持按各业务关联的不同证书 ID 生成完整的 Nginx 配置预览文本
+func RenderServiceConfigWithCerts(svc *models.Service, certsByID map[int64]*models.Certificate, fallbackCert *models.Certificate) (string, error) {
+	l7Conf, l4Conf, err := RenderServiceConfigsWithCerts(svc, certsByID, fallbackCert)
 	if err != nil {
 		return "", err
 	}
-	if svc != nil && svc.L4DirectForward {
+	var directLines []string
+	if svc != nil {
 		previewSvc := *svc
 		previewSvc.ExposeWAN = true
-		var directLines []string
 		for _, ep := range previewSvc.ExposedPortEndpoints() {
 			if ep.Direct {
 				directLines = append(directLines, fmt.Sprintf("#   WAN :%d/%s -> %s:%d", ep.WANPort, strings.ToUpper(ep.Proto), ep.TargetIP, ep.TargetPort))
 			}
 		}
-		if l7Conf == "" && l4Conf == "" {
-			header := "# 当前服务已启用「L4 路由器直通上游」模式，跳过 Nginx Stream 转发。\n# 路由器将直接把外网端口 DNAT 转发至上游内网 IP："
-			if len(directLines) == 0 {
-				return header + "\n", nil
-			}
-			return header + "\n" + strings.Join(directLines, "\n") + "\n", nil
-		}
-		if l7Conf != "" && l4Conf == "" && len(directLines) > 0 {
-			return l7Conf + "\n# --- 附加 L4 端口已启用路由器直通上游（跳过 Nginx Stream） ---\n" + strings.Join(directLines, "\n") + "\n", nil
-		}
 	}
-	if l7Conf != "" && l4Conf != "" {
-		return l7Conf + "\n# --- L4 Stream 附加端口配置 ---\n" + l4Conf, nil
+	if l7Conf == "" && l4Conf == "" {
+		header := "# 当前服务已启用「L4 路由器直通上游」模式，跳过 Nginx Stream 转发。\n# 路由器将直接把外网端口 DNAT 转发至上游内网 IP："
+		if len(directLines) == 0 {
+			return header + "\n", nil
+		}
+		return header + "\n" + strings.Join(directLines, "\n") + "\n", nil
 	}
+	var out strings.Builder
 	if l7Conf != "" {
-		return l7Conf, nil
+		out.WriteString(l7Conf)
 	}
-	return l4Conf, nil
+	if l4Conf != "" {
+		if out.Len() > 0 {
+			out.WriteString("\n# --- L4 Stream 端口转发配置 ---\n")
+		}
+		out.WriteString(l4Conf)
+	}
+	if len(directLines) > 0 {
+		if out.Len() > 0 {
+			out.WriteString("\n# --- 路由器直通上游端口（跳过 Nginx Stream） ---\n")
+		} else {
+			out.WriteString("# --- 路由器直通上游端口（跳过 Nginx Stream） ---\n")
+		}
+		out.WriteString(strings.Join(directLines, "\n"))
+		out.WriteString("\n")
+	}
+	return out.String(), nil
 }
 
-// RenderServiceConfigs 分别生成隔离的 L7 (http) 与 L4 (stream) Nginx 配置（支持同应用多端口与混合暴露）
+// RenderServiceConfigs 分别生成隔离的 L7 (http) 与 L4 (stream) Nginx 配置（兼容单证书入口）
 func RenderServiceConfigs(svc *models.Service, cert *models.Certificate) (l7Config string, l4Config string, err error) {
+	return RenderServiceConfigsWithCerts(svc, nil, cert)
+}
+
+// RenderServiceConfigsWithCerts 支持多业务组与多证书映射，分别生成隔离的 L7 (http) 与 L4 (stream) Nginx 配置
+func RenderServiceConfigsWithCerts(svc *models.Service, certsByID map[int64]*models.Certificate, fallbackCert *models.Certificate) (l7Config string, l4Config string, err error) {
 	if svc == nil {
 		return "", "", errors.New("服务对象不能为空")
 	}
-	mainHost := strings.TrimSpace(svc.UpstreamHost)
-	if mainHost == "" || svc.UpstreamPort <= 0 || svc.UpstreamPort > 65535 {
-		return "", "", errors.New("上游主机或端口不合法")
-	}
-	if strings.ContainsAny(mainHost, " \t\r\n;{}") {
-		return "", "", errors.New("上游主机包含非法字符")
-	}
-
-	listenPort := svc.ListenPort
-	if listenPort <= 0 {
-		listenPort = svc.WANPort
-	}
-	if listenPort <= 0 || listenPort > 65535 {
-		return "", "", errors.New("Nginx 监听端口必须在 1-65535 之间")
+	effectiveSvc := *svc
+	effectiveSvc.ExposeWAN = true
+	eps := effectiveSvc.EffectiveEndpoints()
+	if len(eps) == 0 {
+		return "", "", errors.New("请至少配置 1 条有效的外网反代或端口转发业务")
 	}
 
-	usedListen := make(map[string]struct{})
-	reserveListen := func(port int, proto string) error {
+	l7ListenPorts := make(map[int]bool)
+	l7ServerKeys := make(map[string]struct{})
+	l4ListenUsed := make(map[string]struct{})
+
+	reserveL4Listen := func(port int, proto string) error {
 		p := models.NormalizeTransportProto(proto)
 		check := func(sub string) error {
 			key := fmt.Sprintf("%s:%d", sub, port)
-			if _, exists := usedListen[key]; exists {
-				return fmt.Errorf("Nginx 监听端口冲突：%d/%s 在同一应用内重复绑定", port, strings.ToUpper(sub))
+			if _, exists := l4ListenUsed[key]; exists {
+				return fmt.Errorf("Nginx L4 监听端口冲突：%d/%s 在同一应用内重复绑定", port, strings.ToUpper(sub))
 			}
-			usedListen[key] = struct{}{}
+			l4ListenUsed[key] = struct{}{}
 			return nil
 		}
 		if p == models.L4ProtoTCP || p == models.L4ProtoTCPUDP {
@@ -251,135 +271,200 @@ func RenderServiceConfigs(svc *models.Service, cert *models.Certificate) (l7Conf
 		return nil
 	}
 
+	var l7Blocks []string
 	var entries []streamEntry
-	if svc.Protocol == models.ProtocolL4 {
-		if !svc.L4DirectForward {
-			p := models.NormalizeTransportProto(svc.L4Proto)
-			if err := reserveListen(listenPort, p); err != nil {
+
+	for idx, ep := range eps {
+		epLabel := strings.TrimSpace(ep.Name)
+		mainHost := strings.TrimSpace(ep.UpstreamHost)
+		if mainHost == "" || ep.UpstreamPort <= 0 || ep.UpstreamPort > 65535 {
+			if epLabel != "" {
+				return "", "", fmt.Errorf("业务「%s」上游主机或端口不合法", epLabel)
+			}
+			return "", "", errors.New("上游主机或端口不合法")
+		}
+		if strings.ContainsAny(mainHost, " \t\r\n;{}") {
+			return "", "", errors.New("上游主机包含非法字符")
+		}
+
+		listenPort := ep.ListenPort
+		if listenPort <= 0 {
+			listenPort = ep.WANPort
+		}
+		if listenPort <= 0 || listenPort > 65535 {
+			return "", "", errors.New("Nginx 监听端口必须在 1-65535 之间")
+		}
+
+		if ep.Protocol == models.ProtocolL4 {
+			if !ep.L4DirectForward {
+				p := models.NormalizeTransportProto(ep.L4Proto)
+				if err := reserveL4Listen(listenPort, p); err != nil {
+					return "", "", err
+				}
+				entries = append(entries, streamEntry{
+					Label:        epLabel,
+					ListenPort:   listenPort,
+					EnableTCP:    p == models.L4ProtoTCP || p == models.L4ProtoTCPUDP,
+					EnableUDP:    p == models.L4ProtoUDP || p == models.L4ProtoTCPUDP,
+					UpstreamHost: mainHost,
+					UpstreamPort: ep.UpstreamPort,
+				})
+			}
+		} else {
+			domain := strings.TrimSpace(ep.Domain)
+			if domain == "" || !domainPattern.MatchString(domain) {
+				if epLabel != "" {
+					return "", "", fmt.Errorf("业务「%s」L7 反代域名不合法", epLabel)
+				}
+				return "", "", errors.New("L7 反代域名不合法")
+			}
+			serverKey := fmt.Sprintf("%d:%s", listenPort, strings.ToLower(domain))
+			if _, exists := l7ServerKeys[serverKey]; exists {
+				return "", "", fmt.Errorf("L7 域名配置重复：监听端口 %d 下已存在域名 %q", listenPort, domain)
+			}
+			l7ServerKeys[serverKey] = struct{}{}
+			l7ListenPorts[listenPort] = true
+
+			var cert *models.Certificate
+			if ep.CertID > 0 && certsByID != nil {
+				cert = certsByID[ep.CertID]
+			}
+			if cert == nil {
+				cert = fallbackCert
+			}
+			useTLS := ep.ForceHTTPS && cert != nil && cert.CertPath != "" && cert.KeyPath != ""
+			if ep.ForceHTTPS && !useTLS {
+				return "", "", errors.New("开启 HTTPS 时必须提供或自动匹配有效的 SSL 证书")
+			}
+
+			scheme := ep.UpstreamScheme
+			if scheme != "https" {
+				scheme = "http"
+			}
+
+			bodySize := strings.TrimSpace(ep.ClientMaxBodySize)
+			if bodySize == "" {
+				bodySize = "100m"
+			}
+			if !bodySizePattern.MatchString(bodySize) {
+				return "", "", errors.New("client_max_body_size 格式不合法（例如 100m / 2g）")
+			}
+
+			custom := strings.TrimSpace(ep.CustomNginxConfig)
+			if custom != "" {
+				if err := ValidateCustomSnippet(custom); err != nil {
+					return "", "", err
+				}
+				lines := strings.Split(custom, "\n")
+				for i, line := range lines {
+					lines[i] = "    " + strings.TrimRight(line, "\r")
+				}
+				custom = strings.Join(lines, "\n")
+			}
+
+			var certPath, keyPath string
+			if useTLS {
+				certPath = resolveNginxFilePath(cert.CertPath)
+				keyPath = resolveNginxFilePath(cert.KeyPath)
+			}
+
+			renderedRoutes, err := buildRenderedPathRoutes(ep.PathRoutes, mainHost, scheme)
+			if err != nil {
 				return "", "", err
+			}
+
+			crossPort := ep.WANPort > 0 && ep.WANPort != listenPort
+			forwardedPort := "$server_port"
+			if crossPort {
+				forwardedPort = strconv.Itoa(ep.WANPort)
+			}
+
+			if len(eps) > 1 && epLabel == "" {
+				epLabel = fmt.Sprintf("L7 #%d", idx+1)
+			}
+
+			var buf bytes.Buffer
+			if err := parsedL7Tmpl.Execute(&buf, l7TemplateData{
+				Service:           svc,
+				EndpointLabel:     epLabel,
+				Cert:              cert,
+				UseTLS:            useTLS,
+				CertPath:          certPath,
+				KeyPath:           keyPath,
+				Domain:            domain,
+				WANPort:           ep.WANPort,
+				ListenPort:        listenPort,
+				CrossPort:         crossPort,
+				ForwardedPort:     forwardedPort,
+				UpstreamScheme:    scheme,
+				UpstreamHost:      mainHost,
+				UpstreamPort:      ep.UpstreamPort,
+				WebSocketEnabled:  ep.WebSocketEnabled,
+				RealIPEnabled:     ep.RealIPEnabled,
+				ClientMaxBodySize: bodySize,
+				PathRoutes:        renderedRoutes,
+				CustomConfig:      custom,
+			}); err != nil {
+				return "", "", err
+			}
+			l7Blocks = append(l7Blocks, strings.TrimSpace(buf.String()))
+		}
+
+		for _, extra := range ep.ExtraPorts {
+			epHost := strings.TrimSpace(extra.UpstreamHost)
+			if epHost == "" {
+				epHost = mainHost
+			}
+			if strings.ContainsAny(epHost, " \t\r\n;{}") {
+				return "", "", errors.New("附加端口映射的上游主机包含非法字符")
+			}
+			epUpPort := extra.UpstreamPort
+			if epUpPort <= 0 {
+				epUpPort = extra.WANPort
+			}
+			if epUpPort <= 0 || epUpPort > 65535 {
+				return "", "", fmt.Errorf("附加端口映射上游端口 (%d) 必须在 1-65535 之间", epUpPort)
+			}
+			if ep.L4DirectForward {
+				continue
+			}
+			epListen := extra.ListenPort
+			if epListen <= 0 {
+				epListen = extra.WANPort
+			}
+			if epListen <= 0 || epListen > 65535 {
+				return "", "", fmt.Errorf("附加端口映射 listen_port (%d) 必须在 1-65535 之间", epListen)
+			}
+			p := models.NormalizeTransportProto(extra.Proto)
+			if err := reserveL4Listen(epListen, p); err != nil {
+				return "", "", err
+			}
+			entryLabel := strings.TrimSpace(extra.Label)
+			if epLabel != "" && entryLabel != "" {
+				entryLabel = epLabel + " - " + entryLabel
+			} else if entryLabel == "" {
+				entryLabel = epLabel
 			}
 			entries = append(entries, streamEntry{
-				ListenPort:   listenPort,
+				Label:        entryLabel,
+				ListenPort:   epListen,
 				EnableTCP:    p == models.L4ProtoTCP || p == models.L4ProtoTCPUDP,
 				EnableUDP:    p == models.L4ProtoUDP || p == models.L4ProtoTCPUDP,
-				UpstreamHost: mainHost,
-				UpstreamPort: svc.UpstreamPort,
+				UpstreamHost: epHost,
+				UpstreamPort: epUpPort,
 			})
 		}
-	} else {
-		if err := reserveListen(listenPort, models.L4ProtoTCP); err != nil {
-			return "", "", err
-		}
-		domain := strings.TrimSpace(svc.Domain)
-		if domain == "" || !domainPattern.MatchString(domain) {
-			return "", "", errors.New("L7 反代域名不合法")
-		}
-
-		useTLS := svc.ForceHTTPS && cert != nil && cert.CertPath != "" && cert.KeyPath != ""
-		if svc.ForceHTTPS && !useTLS {
-			return "", "", errors.New("开启 HTTPS 时必须提供或自动匹配有效的 SSL 证书")
-		}
-
-		scheme := svc.UpstreamScheme
-		if scheme != "https" {
-			scheme = "http"
-		}
-
-		bodySize := strings.TrimSpace(svc.ClientMaxBodySize)
-		if bodySize == "" {
-			bodySize = "100m"
-		}
-		if !bodySizePattern.MatchString(bodySize) {
-			return "", "", errors.New("client_max_body_size 格式不合法（例如 100m / 2g）")
-		}
-
-		custom := strings.TrimSpace(svc.CustomNginxConfig)
-		if custom != "" {
-			if err := validateCustomSnippet(custom); err != nil {
-				return "", "", err
-			}
-			lines := strings.Split(custom, "\n")
-			for i, line := range lines {
-				lines[i] = "    " + strings.TrimRight(line, "\r")
-			}
-			custom = strings.Join(lines, "\n")
-		}
-
-		var certPath, keyPath string
-		if useTLS {
-			certPath = resolveNginxFilePath(cert.CertPath)
-			keyPath = resolveNginxFilePath(cert.KeyPath)
-		}
-
-		renderedRoutes, err := buildRenderedPathRoutes(svc.PathRoutes, mainHost, scheme)
-		if err != nil {
-			return "", "", err
-		}
-
-		crossPort := svc.WANPort > 0 && svc.WANPort != listenPort
-		forwardedPort := "$server_port"
-		if crossPort {
-			forwardedPort = strconv.Itoa(svc.WANPort)
-		}
-
-		var buf bytes.Buffer
-		if err := parsedL7Tmpl.Execute(&buf, l7TemplateData{
-			Service:           svc,
-			Cert:              cert,
-			UseTLS:            useTLS,
-			CertPath:          certPath,
-			KeyPath:           keyPath,
-			WANPort:           svc.WANPort,
-			ListenPort:        listenPort,
-			CrossPort:         crossPort,
-			ForwardedPort:     forwardedPort,
-			UpstreamScheme:    scheme,
-			ClientMaxBodySize: bodySize,
-			PathRoutes:        renderedRoutes,
-			CustomConfig:      custom,
-		}); err != nil {
-			return "", "", err
-		}
-		l7Config = buf.String()
 	}
 
-	for _, ep := range svc.ExtraPorts {
-		epHost := strings.TrimSpace(ep.UpstreamHost)
-		if epHost == "" {
-			epHost = mainHost
+	// 检查非直通 L4 TCP 监听端口是否与 L7 HTTP/HTTPS 监听端口冲突
+	for p := range l7ListenPorts {
+		if _, conflict := l4ListenUsed[fmt.Sprintf("%s:%d", models.L4ProtoTCP, p)]; conflict {
+			return "", "", fmt.Errorf("Nginx 监听端口冲突：%d/TCP 同时被 L7 反代与 L4 Stream 转发占用", p)
 		}
-		if strings.ContainsAny(epHost, " \t\r\n;{}") {
-			return "", "", errors.New("附加端口映射的上游主机包含非法字符")
-		}
-		epUpPort := ep.UpstreamPort
-		if epUpPort <= 0 {
-			epUpPort = ep.WANPort
-		}
-		if epUpPort <= 0 || epUpPort > 65535 {
-			return "", "", fmt.Errorf("附加端口映射上游端口 (%d) 必须在 1-65535 之间", epUpPort)
-		}
-		if svc.L4DirectForward {
-			continue
-		}
-		epListen := ep.ListenPort
-		if epListen <= 0 {
-			epListen = ep.WANPort
-		}
-		if epListen <= 0 || epListen > 65535 {
-			return "", "", fmt.Errorf("附加端口映射 listen_port (%d) 必须在 1-65535 之间", epListen)
-		}
-		p := models.NormalizeTransportProto(ep.Proto)
-		if err := reserveListen(epListen, p); err != nil {
-			return "", "", err
-		}
-		entries = append(entries, streamEntry{
-			Label:        strings.TrimSpace(ep.Label),
-			ListenPort:   epListen,
-			EnableTCP:    p == models.L4ProtoTCP || p == models.L4ProtoTCPUDP,
-			EnableUDP:    p == models.L4ProtoUDP || p == models.L4ProtoTCPUDP,
-			UpstreamHost: epHost,
-			UpstreamPort: epUpPort,
-		})
+	}
+
+	if len(l7Blocks) > 0 {
+		l7Config = strings.Join(l7Blocks, "\n\n") + "\n"
 	}
 
 	if len(entries) > 0 {
@@ -509,12 +594,13 @@ func buildRenderedPathRoutes(routes []models.ServicePathRoute, defaultHost, defa
 	return out, nil
 }
 
-func validateCustomSnippet(snippet string) error {
+// ValidateCustomSnippet 校验自定义 Nginx 配置片段禁止包含全局顶层指令
+func ValidateCustomSnippet(snippet string) error {
 	lower := strings.ToLower(snippet)
-	forbidden := []string{"events {", "http {", "stream {", "pid ", "user "}
+	forbidden := []string{"events {", "http {", "stream {", "pid ", "user ", "load_module "}
 	for _, f := range forbidden {
 		if strings.Contains(lower, f) {
-			return fmt.Errorf("自定义 Nginx 片段禁止包含全局顶层指令 %q", strings.TrimSpace(f))
+			return fmt.Errorf("Nginx 配置片段禁止包含全局顶层指令 %q", strings.TrimSpace(f))
 		}
 	}
 	return nil

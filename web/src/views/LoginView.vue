@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter, useRoute, RouterLink } from 'vue-router'
 import { ShieldCheck, ArrowLeft, Eye, EyeOff } from 'lucide-vue-next'
 import { api } from '@/api/client'
@@ -19,6 +19,8 @@ const totpCode = ref('')
 const require2FA = ref(auth.pending2FA)
 const loading = ref(false)
 const errorMsg = ref('')
+
+const resetSuccess = computed(() => route.query.reset === '1')
 
 function resolvePostLoginRedirect(): string {
   const raw = (route.query.redirect as string) || ''
@@ -95,13 +97,17 @@ async function handleVerify2FA() {
         </div>
       </div>
 
+      <div v-if="resetSuccess && !errorMsg && !require2FA" role="status" class="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-[13px] text-emerald-200">
+        {{ L('密码已重置，请使用新密码登录', 'Password reset successfully. Please sign in with your new password.') }}
+      </div>
+
       <div v-if="errorMsg" role="alert" class="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-[13px] text-rose-200">
         {{ errorMsg }}
       </div>
 
       <form v-if="!require2FA" @submit.prevent="handleLogin" class="space-y-4">
         <div>
-          <label for="login-username" class="hl-label">{{ L('用户名', 'Username') }}</label>
+          <label for="login-username" class="hl-label">{{ L('用户名 / 邮箱', 'Username / Email') }}</label>
           <input
             id="login-username"
             name="username"
@@ -117,11 +123,20 @@ async function handleVerify2FA() {
             data-error="login-username-error"
             class="hl-input"
           />
-          <span id="login-username-error" class="mwg-field-error">{{ L('请输入用户名', 'Please enter your username') }}</span>
+          <span id="login-username-error" class="mwg-field-error">{{ L('请输入用户名或邮箱', 'Please enter your username or email') }}</span>
         </div>
 
         <div>
-          <label for="login-password" class="hl-label">{{ L('密码', 'Password') }}</label>
+          <div class="flex items-center justify-between gap-2">
+            <label for="login-password" class="hl-label">{{ L('密码', 'Password') }}</label>
+            <RouterLink
+              v-if="auth.passwordResetEnabled"
+              to="/forgot-password"
+              class="mb-1.5 text-xs font-medium text-sky-400 hover:text-sky-300 transition-colors duration-150"
+            >
+              {{ L('忘记密码？', 'Forgot password?') }}
+            </RouterLink>
+          </div>
           <div class="relative">
             <input
               id="login-password"
@@ -151,6 +166,13 @@ async function handleVerify2FA() {
         <button type="submit" :disabled="loading" class="hl-btn hl-btn-primary w-full py-2.5 text-sm">
           {{ loading ? L('登录中...', 'Signing in...') : L('登录', 'Sign In') }}
         </button>
+
+        <div v-if="auth.registrationEnabled" class="pt-1 text-center text-[13px]" style="color: var(--hl-text-secondary);">
+          <span>{{ L('还没有账号？', "Don't have an account?") }}</span>
+          <RouterLink to="/register" class="ml-1 font-medium text-sky-400 hover:text-sky-300 transition-colors duration-150">
+            {{ L('立即注册', 'Create account') }}
+          </RouterLink>
+        </div>
       </form>
 
       <form v-else @submit.prevent="handleVerify2FA" class="space-y-4">

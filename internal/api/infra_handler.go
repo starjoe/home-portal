@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 
@@ -556,4 +557,69 @@ func (h *InfraHandler) NginxReload(c *gin.Context) {
 	}
 	h.store.RecordAudit(c.Request.Context(), u.ID, u.Username, "nginx.reload", "nginx", "main", middleware.RealClientIP(c), models.AuditSuccess, map[string]any{"output": out})
 	c.JSON(http.StatusOK, gin.H{"ok": true, "output": out})
+}
+
+func (h *InfraHandler) SaveNginxConfig(c *gin.Context) {
+	var req struct {
+		Layer   string `json:"layer" binding:"required"`
+		Name    string `json:"name" binding:"required"`
+		Content string `json:"content" binding:"required"`
+		Create  bool   `json:"create"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "参数错误: " + err.Error()})
+		return
+	}
+	ctx := c.Request.Context()
+	file, err := h.nginxMgr.SaveRawConfig(ctx, req.Layer, req.Name, req.Content, req.Create)
+	u := middleware.CurrentUser(c)
+	if err != nil {
+		var rawErr *nginx.RawConfigError
+		output := ""
+		if errors.As(err, &rawErr) {
+			output = rawErr.Output
+		}
+		h.store.RecordAudit(ctx, u.ID, u.Username, "nginx.config_save", "nginx", req.Layer+"/"+req.Name, middleware.RealClientIP(c), models.AuditFailed, map[string]any{
+			"create": req.Create,
+			"error":  err.Error(),
+			"output": output,
+		})
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error": err.Error(), "output": output})
+		return
+	}
+	h.store.RecordAudit(ctx, u.ID, u.Username, "nginx.config_save", "nginx", file.Layer+"/"+file.Name, middleware.RealClientIP(c), models.AuditSuccess, map[string]any{
+		"create": req.Create,
+		"path":   file.Path,
+	})
+	c.JSON(http.StatusOK, gin.H{"ok": true, "file": file})
+}
+
+func (h *InfraHandler) DeleteNginxConfig(c *gin.Context) {
+	layer := c.Query("layer")
+	name := c.Query("name")
+	if strings.TrimSpace(layer) == "" || strings.TrimSpace(name) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请提供 layer 与 name 参数"})
+		return
+	}
+	ctx := c.Request.Context()
+	u := middleware.CurrentUser(c)
+	if err := h.nginxMgr.DeleteRawConfig(ctx, layer, name); err != nil {
+		var rawErr *nginx.RawConfigError
+		output := ""
+		if errors.As(err, &rawErr) {
+			output = rawErr.Output
+		}
+		h.store.RecordAudit(ctx, u.ID, u.Username, "nginx.config_delete", "nginx", layer+"/"+name, middleware.RealClientIP(c), models.AuditFailed, map[string]any{
+			"error":  err.Error(),
+			"output": output,
+		})
+		if errors.Is(err, os.ErrNotExist) {
+			c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "配置文件不存在"})
+			return
+		}
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error": err.Error(), "output": output})
+		return
+	}
+	h.store.RecordAudit(ctx, u.ID, u.Username, "nginx.config_delete", "nginx", layer+"/"+name, middleware.RealClientIP(c), models.AuditSuccess, nil)
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }

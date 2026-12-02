@@ -17,12 +17,12 @@ func (s *Store) CreateService(ctx context.Context, svc *models.Service) error {
 	res, err := s.db.ExecContext(ctx, `
 INSERT INTO services (
 	name, group_name, description, icon, sort_order, visibility, lan_url, external_url, expose_wan,
-	protocol, l4_proto, l4_direct_forward, domain, wan_port, listen_port, upstream_host, upstream_port, upstream_scheme, extra_ports_json, path_routes_json,
+	protocol, l4_proto, l4_direct_forward, domain, wan_port, listen_port, upstream_host, upstream_port, upstream_scheme, extra_ports_json, path_routes_json, endpoints_json,
 	cert_id, force_https, websocket_enabled, real_ip_enabled, client_max_body_size, custom_nginx_config,
 	router_id, status, last_error, health_status, health_latency_ms, health_checked_at, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		svc.Name, svc.GroupName, svc.Description, svc.Icon, svc.SortOrder, svc.Visibility, svc.LANURL, svc.ExternalURL, boolToInt(svc.ExposeWAN),
-		svc.Protocol, svc.L4Proto, boolToInt(svc.L4DirectForward), svc.Domain, svc.WANPort, svc.ListenPort, svc.UpstreamHost, svc.UpstreamPort, svc.UpstreamScheme, svc.ExtraPortsJSON, svc.PathRoutesJSON,
+		svc.Protocol, svc.L4Proto, boolToInt(svc.L4DirectForward), svc.Domain, svc.WANPort, svc.ListenPort, svc.UpstreamHost, svc.UpstreamPort, svc.UpstreamScheme, svc.ExtraPortsJSON, svc.PathRoutesJSON, svc.EndpointsJSON,
 		svc.CertID, boolToInt(svc.ForceHTTPS), boolToInt(svc.WebSocketEnabled), boolToInt(svc.RealIPEnabled), svc.ClientMaxBodySize, svc.CustomNginxConfig,
 		svc.RouterID, svc.Status, svc.LastError, svc.HealthStatus, svc.HealthLatencyMs, svc.HealthCheckedAt, now, now)
 	if err != nil {
@@ -45,12 +45,12 @@ func (s *Store) UpdateService(ctx context.Context, svc *models.Service) error {
 	res, err := s.db.ExecContext(ctx, `
 UPDATE services SET
 	name = ?, group_name = ?, description = ?, icon = ?, sort_order = ?, visibility = ?, lan_url = ?, external_url = ?, expose_wan = ?,
-	protocol = ?, l4_proto = ?, l4_direct_forward = ?, domain = ?, wan_port = ?, listen_port = ?, upstream_host = ?, upstream_port = ?, upstream_scheme = ?, extra_ports_json = ?, path_routes_json = ?,
+	protocol = ?, l4_proto = ?, l4_direct_forward = ?, domain = ?, wan_port = ?, listen_port = ?, upstream_host = ?, upstream_port = ?, upstream_scheme = ?, extra_ports_json = ?, path_routes_json = ?, endpoints_json = ?,
 	cert_id = ?, force_https = ?, websocket_enabled = ?, real_ip_enabled = ?, client_max_body_size = ?, custom_nginx_config = ?,
 	router_id = ?, status = ?, last_error = ?, updated_at = ?
 WHERE id = ?`,
 		svc.Name, svc.GroupName, svc.Description, svc.Icon, svc.SortOrder, svc.Visibility, svc.LANURL, svc.ExternalURL, boolToInt(svc.ExposeWAN),
-		svc.Protocol, svc.L4Proto, boolToInt(svc.L4DirectForward), svc.Domain, svc.WANPort, svc.ListenPort, svc.UpstreamHost, svc.UpstreamPort, svc.UpstreamScheme, svc.ExtraPortsJSON, svc.PathRoutesJSON,
+		svc.Protocol, svc.L4Proto, boolToInt(svc.L4DirectForward), svc.Domain, svc.WANPort, svc.ListenPort, svc.UpstreamHost, svc.UpstreamPort, svc.UpstreamScheme, svc.ExtraPortsJSON, svc.PathRoutesJSON, svc.EndpointsJSON,
 		svc.CertID, boolToInt(svc.ForceHTTPS), boolToInt(svc.WebSocketEnabled), boolToInt(svc.RealIPEnabled), svc.ClientMaxBodySize, svc.CustomNginxConfig,
 		svc.RouterID, svc.Status, svc.LastError, now, svc.ID)
 	if err != nil {
@@ -68,7 +68,7 @@ WHERE id = ?`,
 func (s *Store) GetService(ctx context.Context, id int64) (*models.Service, error) {
 	return s.scanService(s.db.QueryRowContext(ctx, `
 SELECT id, name, group_name, description, icon, sort_order, visibility, lan_url, external_url, expose_wan,
-       protocol, l4_proto, l4_direct_forward, domain, wan_port, listen_port, upstream_host, upstream_port, upstream_scheme, extra_ports_json, path_routes_json,
+       protocol, l4_proto, l4_direct_forward, domain, wan_port, listen_port, upstream_host, upstream_port, upstream_scheme, extra_ports_json, path_routes_json, endpoints_json,
        cert_id, force_https, websocket_enabled, real_ip_enabled, client_max_body_size, custom_nginx_config,
        router_id, status, last_error, health_status, health_latency_ms, health_checked_at, created_at, updated_at
 FROM services WHERE id = ?`, id))
@@ -78,7 +78,7 @@ FROM services WHERE id = ?`, id))
 func (s *Store) ListServices(ctx context.Context) ([]models.Service, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT id, name, group_name, description, icon, sort_order, visibility, lan_url, external_url, expose_wan,
-       protocol, l4_proto, l4_direct_forward, domain, wan_port, listen_port, upstream_host, upstream_port, upstream_scheme, extra_ports_json, path_routes_json,
+       protocol, l4_proto, l4_direct_forward, domain, wan_port, listen_port, upstream_host, upstream_port, upstream_scheme, extra_ports_json, path_routes_json, endpoints_json,
        cert_id, force_https, websocket_enabled, real_ip_enabled, client_max_body_size, custom_nginx_config,
        router_id, status, last_error, health_status, health_latency_ms, health_checked_at, created_at, updated_at
 FROM services ORDER BY sort_order ASC, id ASC`)
@@ -125,7 +125,7 @@ func (s *Store) scanService(row *sql.Row) (*models.Service, error) {
 	var checkedAt sql.NullTime
 	err := row.Scan(
 		&svc.ID, &svc.Name, &svc.GroupName, &svc.Description, &svc.Icon, &svc.SortOrder, &svc.Visibility, &svc.LANURL, &svc.ExternalURL, &exposeWAN,
-		&svc.Protocol, &svc.L4Proto, &l4Direct, &svc.Domain, &svc.WANPort, &svc.ListenPort, &svc.UpstreamHost, &svc.UpstreamPort, &svc.UpstreamScheme, &svc.ExtraPortsJSON, &svc.PathRoutesJSON,
+		&svc.Protocol, &svc.L4Proto, &l4Direct, &svc.Domain, &svc.WANPort, &svc.ListenPort, &svc.UpstreamHost, &svc.UpstreamPort, &svc.UpstreamScheme, &svc.ExtraPortsJSON, &svc.PathRoutesJSON, &svc.EndpointsJSON,
 		&svc.CertID, &forceHTTPS, &ws, &realIP, &svc.ClientMaxBodySize, &svc.CustomNginxConfig,
 		&svc.RouterID, &svc.Status, &svc.LastError, &svc.HealthStatus, &svc.HealthLatencyMs, &checkedAt, &svc.CreatedAt, &svc.UpdatedAt,
 	)
@@ -145,7 +145,7 @@ func scanServiceFromRows(rows *sql.Rows) (*models.Service, error) {
 	var checkedAt sql.NullTime
 	err := rows.Scan(
 		&svc.ID, &svc.Name, &svc.GroupName, &svc.Description, &svc.Icon, &svc.SortOrder, &svc.Visibility, &svc.LANURL, &svc.ExternalURL, &exposeWAN,
-		&svc.Protocol, &svc.L4Proto, &l4Direct, &svc.Domain, &svc.WANPort, &svc.ListenPort, &svc.UpstreamHost, &svc.UpstreamPort, &svc.UpstreamScheme, &svc.ExtraPortsJSON, &svc.PathRoutesJSON,
+		&svc.Protocol, &svc.L4Proto, &l4Direct, &svc.Domain, &svc.WANPort, &svc.ListenPort, &svc.UpstreamHost, &svc.UpstreamPort, &svc.UpstreamScheme, &svc.ExtraPortsJSON, &svc.PathRoutesJSON, &svc.EndpointsJSON,
 		&svc.CertID, &forceHTTPS, &ws, &realIP, &svc.ClientMaxBodySize, &svc.CustomNginxConfig,
 		&svc.RouterID, &svc.Status, &svc.LastError, &svc.HealthStatus, &svc.HealthLatencyMs, &checkedAt, &svc.CreatedAt, &svc.UpdatedAt,
 	)
@@ -177,6 +177,12 @@ func hydrateScannedService(svc *models.Service, exposeWAN, l4Direct, forceHTTPS,
 	}
 	if svc.PathRoutes == nil {
 		svc.PathRoutes = []models.ServicePathRoute{}
+	}
+	if svc.EndpointsJSON != "" {
+		_ = json.Unmarshal([]byte(svc.EndpointsJSON), &svc.Endpoints)
+	}
+	if svc.Endpoints == nil {
+		svc.Endpoints = []models.ServiceEndpoint{}
 	}
 }
 
@@ -221,5 +227,12 @@ func applyServiceDefaults(svc *models.Service) {
 	} else {
 		b, _ := json.Marshal(svc.PathRoutes)
 		svc.PathRoutesJSON = string(b)
+	}
+	if len(svc.Endpoints) == 0 {
+		svc.Endpoints = []models.ServiceEndpoint{}
+		svc.EndpointsJSON = "[]"
+	} else {
+		b, _ := json.Marshal(svc.Endpoints)
+		svc.EndpointsJSON = string(b)
 	}
 }

@@ -738,3 +738,91 @@ func TestOrchestratorL7CrossPortMappingAndSharedReuse(t *testing.T) {
 		t.Fatalf("expected reverted nginx conf to listen on 443, got:\n%s", string(confBytesAfter))
 	}
 }
+
+func TestOrchestratorMailSuiteMultiEndpointsLifecycle(t *testing.T) {
+	orch, st, fakeRouter, confDir := setupOrchestratorEnv(t)
+	ctx := context.Background()
+	actor := Actor{UserID: 1, Username: "admin", ClientIP: "192.168.1.5"}
+
+	// 创建复合 Mail 应用：2 个 L7 反代业务共用 WAN 443->8443 + 1 个多端口 L4 转发业务 (25, 465, 993)
+	mailSvc, err := orch.CreateOrUpdateService(ctx, actor, &models.Service{
+		Name:      "MailServer",
+		ExposeWAN: true,
+		RouterID:  1,
+		Endpoints: []models.ServiceEndpoint{
+			{
+				ID:            "webmail",
+				Name:          "Webmail",
+				IsPrimary:     true,
+				Protocol:      models.ProtocolL7,
+				Domain:        "mail.home.example.com",
+				WANPort:       443,
+				ListenPort:    8443,
+				UpstreamHost:  "192.168.1.60",
+				UpstreamPort:  8080,
+				ForceHTTPS:    true,
+				RealIPEnabled: true,
+			},
+			{
+				ID:            "admin",
+				Name:          "MailAdmin",
+				Protocol:      models.ProtocolL7,
+				Domain:        "mail-admin.home.example.com",
+				WANPort:       443,
+				ListenPort:    0, // 自动继承同应用同 WAN 443 的 8443
+				UpstreamHost:  "192.168.1.60",
+				UpstreamPort:  8443,
+				ForceHTTPS:    true,
+				RealIPEnabled: true,
+			},
+			{
+				ID:           "mail-ports",
+				Name:         "MailL4",
+				Protocol:     models.ProtocolL4,
+				L4Proto:      models.L4ProtoTCP,
+				WANPort:      25,
+				ListenPort:   25,
+				UpstreamHost: "192.168.1.60",
+				UpstreamPort: 25,
+				ExtraPorts: []models.ServicePortMapping{
+					{Label: "SMTPS", Proto: models.L4ProtoTCP, WANPort: 465, ListenPort: 465, UpstreamPort: 465},
+					{Label: "IMAPS", Proto: models.L4ProtoTCP, WANPort: 993, ListenPort: 993, UpstreamPort: 993},
+				},
+			},
+		},
+	}, false)
+	if err != nil || mailSvc.Status != models.ServiceStatusRunning {
+		t.Fatalf("create MailServer failed: %+v err=%v", mailSvc, err)
+	}
+	if len(mailSvc.Endpoints) != 3 || mailSvc.Endpoints[1].ListenPort != 8443 {
+		t.Fatalf("expected 3 endpoints with inherited ListenPort 8443, got %+v", mailSvc.Endpoints)
+	}
+	// 4 个外网端口规则：443(复用一次), 25, 465, 993
+	for _, port := range []int{443, 25, 465, 993} {
+		key := fmt.Sprintf("dnat-tcp-%d", port)
+		if _, ok := fakeRouter.rules[key]; !ok {
+			t.Fatalf("expected router rule %s created", key)
+		}
+	}
+	l7Conf, err := os.ReadFile(filepath.Join(confDir, fmt.Sprintf("app_%d.conf", mailSvc.ID)))
+	if err != nil {
+		t.Fatalf("read mail l7 conf failed: %v", err)
+	}
+	if !strings.Contains(string(l7Conf), "mail.home.example.com") || !strings.Contains(string(l7Conf), "mail-admin.home.example.com") {
+		t.Fatalf("expected both L7 domains in nginx config, got:\n%s", string(l7Conf))
+	}
+
+	// 编辑移除 993 端口后，旧的 993 路由规则应自动释放
+	mailSvc.Endpoints[2].ExtraPorts = mailSvc.Endpoints[2].ExtraPorts[:1]
+	updated, err := orch.CreateOrUpdateService(ctx, actor, mailSvc, false)
+	if err != nil {
+		t.Fatalf("update MailServer failed: %v", err)
+	}
+	if _, exists := fakeRouter.rules["dnat-tcp-993"]; exists {
+		t.Fatalf("expected removed port 993 rule to be cleaned up")
+	}
+	if _, err := st.GetManagedRuleByPort(ctx, 1, models.L4ProtoTCP, 993); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expected managed_rule for 993 deleted, got err=%v", err)
+	}
+	_ = updated
+}

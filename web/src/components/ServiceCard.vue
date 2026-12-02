@@ -107,7 +107,17 @@ const footerMetaText = computed(() => {
   if (isL4.value) {
     parts.push(`L4 ${props.service.l4_proto.toUpperCase()}`)
   }
-  if (props.service.extra_ports && props.service.extra_ports.length > 0) {
+  if ((props.service.endpoints_count || 0) > 1) {
+    const l7 = props.service.l7_count || 0
+    const l4p = props.service.l4_port_count || 0
+    if (l7 > 0 && l4p > 0) {
+      parts.push(`${l7}×L7 + ${l4p}×L4`)
+    } else if (l7 > 1) {
+      parts.push(`${l7}×L7`)
+    } else if (l4p > 0) {
+      parts.push(`+${l4p} ${L('端口', 'ports')}`)
+    }
+  } else if (props.service.extra_ports && props.service.extra_ports.length > 0) {
     parts.push(`+${props.service.extra_ports.length} ${L('端口', 'ports')}`)
   }
   return parts.join(' · ')

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { Plus, Pencil, Trash2, PowerOff, Activity, AlertTriangle } from 'lucide-vue-next'
-import { api, type ServiceModel, type Certificate, type RouterConfig, type SystemSettings } from '@/api/client'
+import { Plus, Pencil, Trash2, PowerOff, Activity, AlertTriangle, ChevronDown, ChevronRight } from 'lucide-vue-next'
+import { api, type ServiceModel, type ServiceEndpoint, type Certificate, type RouterConfig, type SystemSettings } from '@/api/client'
 import StatusBadge from '@/components/StatusBadge.vue'
 import ServiceModal from '@/components/ServiceModal.vue'
 import { confirmAction } from '@/composables/useConfirm'
@@ -15,6 +15,7 @@ const settings = ref<SystemSettings | null>(null)
 const modalOpen = ref(false)
 const editing = ref<ServiceModel | null>(null)
 const msg = ref('')
+const expandedIds = ref<Record<number, boolean>>({})
 
 async function loadAll() {
   loading.value = true
@@ -99,7 +100,52 @@ function serviceWanDisplay(s: ServiceModel): string {
   return base
 }
 
+function serviceEndpointsList(s: ServiceModel): ServiceEndpoint[] {
+  if (s.endpoints && s.endpoints.length > 0) return s.endpoints
+  if (!s.expose_wan) return []
+  return [
+    {
+      protocol: s.protocol,
+      router_id: s.router_id,
+      domain: s.domain,
+      wan_port: s.wan_port,
+      listen_port: s.listen_port,
+      upstream_scheme: s.upstream_scheme,
+      upstream_host: s.upstream_host,
+      upstream_port: s.upstream_port,
+      force_https: s.force_https,
+      websocket_enabled: s.websocket_enabled,
+      real_ip_enabled: s.real_ip_enabled,
+      l4_proto: s.l4_proto,
+      l4_direct_forward: s.l4_direct_forward,
+      extra_ports: s.extra_ports,
+      path_routes: s.path_routes,
+    },
+  ]
+}
+
+function toggleExpand(id: number) {
+  expandedIds.value[id] = !expandedIds.value[id]
+}
+
 function routingSummary(s: ServiceModel): string {
+  const eps = serviceEndpointsList(s)
+  if (eps.length > 1) {
+    let l7Count = 0
+    let l4Ports = 0
+    for (const ep of eps) {
+      if (ep.protocol === 'l7') {
+        l7Count++
+        l4Ports += (ep.extra_ports || []).length
+      } else {
+        l4Ports += 1 + (ep.extra_ports || []).length
+      }
+    }
+    const parts: string[] = [`${eps.length} ${L('项业务', 'endpoints')}`]
+    if (l7Count > 0) parts.push(`${l7Count}×L7`)
+    if (l4Ports > 0) parts.push(`${l4Ports}×L4`)
+    return parts.join(' · ')
+  }
   const parts = [s.protocol === 'l4' ? `L4 ${s.l4_proto.toUpperCase()}` : (s.force_https ? 'L7 HTTPS' : 'L7 HTTP')]
   if (s.protocol === 'l7' && s.listen_port > 0 && s.listen_port !== s.wan_port) {
     parts.push(`WAN:${s.wan_port}→:${s.listen_port}`)
@@ -114,6 +160,17 @@ function routingSummary(s: ServiceModel): string {
     parts.push(L('直通上游', 'Direct DNAT'))
   }
   return parts.join(' · ')
+}
+
+function endpointPortsText(ep: ServiceEndpoint): string {
+  const list: string[] = []
+  if (ep.wan_port) {
+    list.push(`${ep.wan_port}/${(ep.l4_proto || 'tcp').toUpperCase()}→${ep.upstream_port || ep.wan_port}`)
+  }
+  for (const extra of ep.extra_ports || []) {
+    list.push(`${extra.wan_port}/${(extra.proto || 'tcp').toUpperCase()}→${extra.upstream_port || extra.wan_port}`)
+  }
+  return list.join(', ')
 }
 
 function extraPortsTooltip(s: ServiceModel): string {
@@ -167,9 +224,21 @@ onMounted(loadAll)
               {{ L('尚未添加任何应用服务，点击右上角「新增服务」开始配置。', 'No services configured yet. Click "Add Service" to get started.') }}
             </td>
           </tr>
-          <tr v-for="s in services" :key="s.id">
+          <template v-for="s in services" :key="s.id">
+          <tr>
             <td>
-              <div class="font-semibold text-zinc-100">{{ s.name }}</div>
+              <div class="flex items-center gap-1.5">
+                <button
+                  v-if="s.expose_wan && serviceEndpointsList(s).length > 1"
+                  type="button"
+                  @click="toggleExpand(s.id)"
+                  class="rounded p-0.5 text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200 cursor-pointer"
+                  :title="L('展开/收起业务组明细', 'Toggle endpoint details')"
+                >
+                  <component :is="expandedIds[s.id] ? ChevronDown : ChevronRight" class="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <span class="font-semibold text-zinc-100">{{ s.name }}</span>
+              </div>
               <div class="mt-0.5 text-xs text-zinc-400">
                 {{ displayGroupName(s.group_name) }} · <span class="font-mono">{{ s.lan_url || s.external_url || L('未填访问地址', 'No URL set') }}</span>
               </div>
@@ -231,6 +300,44 @@ onMounted(loadAll)
               </div>
             </td>
           </tr>
+          <tr v-if="s.expose_wan && serviceEndpointsList(s).length > 1 && expandedIds[s.id]" class="bg-white/[0.015]">
+            <td colspan="7" class="px-6 py-3">
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                <div
+                  v-for="(ep, epIdx) in serviceEndpointsList(s)"
+                  :key="ep.id || epIdx"
+                  class="flex items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-[#0b0b0f]/75 px-3 py-2 text-xs"
+                >
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-2">
+                      <span
+                        :class="[
+                          'rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase',
+                          ep.protocol === 'l7' ? 'bg-sky-400/15 text-sky-300' : 'bg-teal-400/15 text-teal-300'
+                        ]"
+                      >
+                        {{ ep.protocol }}
+                      </span>
+                      <span class="font-medium text-zinc-200 truncate">
+                        {{ ep.name || (ep.protocol === 'l7' ? ep.domain : L(`L4 端口组 #${epIdx + 1}`, `L4 Ports #${epIdx + 1}`)) }}
+                      </span>
+                    </div>
+                    <div class="mt-1 font-mono text-[11px] text-zinc-400 truncate">
+                      <template v-if="ep.protocol === 'l7'">
+                        {{ ep.domain }}:{{ ep.wan_port }}
+                        <span v-if="ep.listen_port && ep.listen_port !== ep.wan_port" class="text-amber-300">(→:{{ ep.listen_port }})</span>
+                        → {{ ep.upstream_scheme || 'http' }}://{{ ep.upstream_host }}:{{ ep.upstream_port }}
+                      </template>
+                      <template v-else>
+                        {{ ep.l4_direct_forward ? L('直通', 'Direct') : 'Stream' }}: {{ endpointPortsText(ep) }} ({{ ep.upstream_host }})
+                      </template>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </td>
+          </tr>
+          </template>
         </tbody>
       </table>
     </div>

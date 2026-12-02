@@ -268,9 +268,9 @@ func (s *Store) restoreReplaceTx(ctx context.Context, tx *sql.Tx, params Restore
 			var newID int64
 			if u.ID > 0 {
 				_, err := tx.ExecContext(ctx, `
-INSERT INTO users (id, username, display_name, password_hash, role, totp_secret_enc, totp_enabled, recovery_codes_json, enabled, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-					u.ID, u.Username, displayName, u.PasswordHash, normalizeRole(u.Role), u.TOTPSecretEnc,
+INSERT INTO users (id, username, display_name, email, email_verified, password_hash, role, totp_secret_enc, totp_enabled, recovery_codes_json, enabled, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					u.ID, u.Username, displayName, normalizeEmail(u.Email), boolToInt(u.EmailVerified && normalizeEmail(u.Email) != ""), u.PasswordHash, normalizeRole(u.Role), u.TOTPSecretEnc,
 					boolToInt(u.TOTPEnabled), recCodes, boolToInt(u.Enabled), createdAt, updatedAt)
 				if err != nil {
 					return fmt.Errorf("还原用户 %q 失败: %w", u.Username, err)
@@ -278,9 +278,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				newID = u.ID
 			} else {
 				execRes, err := tx.ExecContext(ctx, `
-INSERT INTO users (username, display_name, password_hash, role, totp_secret_enc, totp_enabled, recovery_codes_json, enabled, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-					u.Username, displayName, u.PasswordHash, normalizeRole(u.Role), u.TOTPSecretEnc,
+INSERT INTO users (username, display_name, email, email_verified, password_hash, role, totp_secret_enc, totp_enabled, recovery_codes_json, enabled, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					u.Username, displayName, normalizeEmail(u.Email), boolToInt(u.EmailVerified && normalizeEmail(u.Email) != ""), u.PasswordHash, normalizeRole(u.Role), u.TOTPSecretEnc,
 					boolToInt(u.TOTPEnabled), recCodes, boolToInt(u.Enabled), createdAt, updatedAt)
 				if err != nil {
 					return fmt.Errorf("还原用户 %q 失败: %w", u.Username, err)
@@ -535,12 +535,12 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				_, err := tx.ExecContext(ctx, `
 INSERT INTO services (
 	id, name, group_name, description, icon, sort_order, visibility, lan_url, external_url, expose_wan,
-	protocol, l4_proto, l4_direct_forward, domain, wan_port, listen_port, upstream_host, upstream_port, upstream_scheme, extra_ports_json, path_routes_json,
+	protocol, l4_proto, l4_direct_forward, domain, wan_port, listen_port, upstream_host, upstream_port, upstream_scheme, extra_ports_json, path_routes_json, endpoints_json,
 	cert_id, force_https, websocket_enabled, real_ip_enabled, client_max_body_size, custom_nginx_config,
 	router_id, status, last_error, health_status, health_latency_ms, health_checked_at, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 					svc.ID, svc.Name, svc.GroupName, svc.Description, svc.Icon, svc.SortOrder, svc.Visibility, svc.LANURL, svc.ExternalURL, boolToInt(svc.ExposeWAN),
-					svc.Protocol, svc.L4Proto, boolToInt(svc.L4DirectForward), svc.Domain, svc.WANPort, svc.ListenPort, svc.UpstreamHost, svc.UpstreamPort, svc.UpstreamScheme, svc.ExtraPortsJSON, svc.PathRoutesJSON,
+					svc.Protocol, svc.L4Proto, boolToInt(svc.L4DirectForward), svc.Domain, svc.WANPort, svc.ListenPort, svc.UpstreamHost, svc.UpstreamPort, svc.UpstreamScheme, svc.ExtraPortsJSON, svc.PathRoutesJSON, svc.EndpointsJSON,
 					svc.CertID, boolToInt(svc.ForceHTTPS), boolToInt(svc.WebSocketEnabled), boolToInt(svc.RealIPEnabled), svc.ClientMaxBodySize, svc.CustomNginxConfig,
 					svc.RouterID, svc.Status, svc.LastError, svc.HealthStatus, svc.HealthLatencyMs, svc.HealthCheckedAt, createdAt, updatedAt)
 				if err != nil {
@@ -550,12 +550,12 @@ INSERT INTO services (
 				_, err := tx.ExecContext(ctx, `
 INSERT INTO services (
 	name, group_name, description, icon, sort_order, visibility, lan_url, external_url, expose_wan,
-	protocol, l4_proto, l4_direct_forward, domain, wan_port, listen_port, upstream_host, upstream_port, upstream_scheme, extra_ports_json, path_routes_json,
+	protocol, l4_proto, l4_direct_forward, domain, wan_port, listen_port, upstream_host, upstream_port, upstream_scheme, extra_ports_json, path_routes_json, endpoints_json,
 	cert_id, force_https, websocket_enabled, real_ip_enabled, client_max_body_size, custom_nginx_config,
 	router_id, status, last_error, health_status, health_latency_ms, health_checked_at, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 					svc.Name, svc.GroupName, svc.Description, svc.Icon, svc.SortOrder, svc.Visibility, svc.LANURL, svc.ExternalURL, boolToInt(svc.ExposeWAN),
-					svc.Protocol, svc.L4Proto, boolToInt(svc.L4DirectForward), svc.Domain, svc.WANPort, svc.ListenPort, svc.UpstreamHost, svc.UpstreamPort, svc.UpstreamScheme, svc.ExtraPortsJSON, svc.PathRoutesJSON,
+					svc.Protocol, svc.L4Proto, boolToInt(svc.L4DirectForward), svc.Domain, svc.WANPort, svc.ListenPort, svc.UpstreamHost, svc.UpstreamPort, svc.UpstreamScheme, svc.ExtraPortsJSON, svc.PathRoutesJSON, svc.EndpointsJSON,
 					svc.CertID, boolToInt(svc.ForceHTTPS), boolToInt(svc.WebSocketEnabled), boolToInt(svc.RealIPEnabled), svc.ClientMaxBodySize, svc.CustomNginxConfig,
 					svc.RouterID, svc.Status, svc.LastError, svc.HealthStatus, svc.HealthLatencyMs, svc.HealthCheckedAt, createdAt, updatedAt)
 				if err != nil {
@@ -650,9 +650,9 @@ func (s *Store) restoreMergeTx(ctx context.Context, tx *sql.Tx, params RestoreTx
 					recCodes = "[]"
 				}
 				execRes, err := tx.ExecContext(ctx, `
-INSERT INTO users (username, display_name, password_hash, role, totp_secret_enc, totp_enabled, recovery_codes_json, enabled, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-					uname, displayName, u.PasswordHash, normalizeRole(u.Role), u.TOTPSecretEnc,
+INSERT INTO users (username, display_name, email, email_verified, password_hash, role, totp_secret_enc, totp_enabled, recovery_codes_json, enabled, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					uname, displayName, normalizeEmail(u.Email), boolToInt(u.EmailVerified && normalizeEmail(u.Email) != ""), u.PasswordHash, normalizeRole(u.Role), u.TOTPSecretEnc,
 					boolToInt(u.TOTPEnabled), recCodes, boolToInt(u.Enabled), nonZeroTime(u.CreatedAt, now), now)
 				if err != nil {
 					return fmt.Errorf("合并创建用户 %q 失败: %w", uname, err)
@@ -665,9 +665,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				if displayName == "" {
 					displayName = uname
 				}
+				normEmail := normalizeEmail(u.Email)
 				if _, err := tx.ExecContext(ctx, `
-UPDATE users SET display_name = ?, role = ?, enabled = ?, updated_at = ? WHERE id = ?`,
-					displayName, normalizeRole(u.Role), boolToInt(u.Enabled), now, existingID); err != nil {
+UPDATE users SET display_name = ?, email = ?, email_verified = ?, role = ?, enabled = ?, updated_at = ? WHERE id = ?`,
+					displayName, normEmail, boolToInt(u.EmailVerified && normEmail != ""), normalizeRole(u.Role), boolToInt(u.Enabled), now, existingID); err != nil {
 					return fmt.Errorf("更新用户 %q 失败: %w", uname, err)
 				}
 				if strings.TrimSpace(u.PasswordHash) != "" {
@@ -1011,6 +1012,26 @@ WHERE id = ?`,
 					svc.RouterID = 0
 				}
 			}
+			for j := range svc.Endpoints {
+				ep := &svc.Endpoints[j]
+				if ep.CertID > 0 {
+					if mapped, ok := certIDMap[ep.CertID]; ok {
+						ep.CertID = mapped
+					} else if !existingCertIDs[ep.CertID] {
+						res.Warnings = append(res.Warnings, fmt.Sprintf("服务「%s」子业务原关联的证书 #%d 在目标库不存在，已重置为未指定", svc.Name, ep.CertID))
+						ep.CertID = 0
+					}
+				}
+				if ep.RouterID > 0 {
+					if mapped, ok := routerIDMap[ep.RouterID]; ok {
+						ep.RouterID = mapped
+					} else if !existingRouterIDs[ep.RouterID] {
+						res.Warnings = append(res.Warnings, fmt.Sprintf("服务「%s」子业务原关联的路由器 #%d 在目标库不存在，已重置为未指定", svc.Name, ep.RouterID))
+						ep.RouterID = 0
+					}
+				}
+			}
+			applyServiceDefaults(&svc)
 
 			nameKey := strings.ToLower(strings.TrimSpace(svc.Name))
 			existingID, exists := serviceByName[nameKey]
@@ -1018,12 +1039,12 @@ WHERE id = ?`,
 				execRes, err := tx.ExecContext(ctx, `
 INSERT INTO services (
 	name, group_name, description, icon, sort_order, visibility, lan_url, external_url, expose_wan,
-	protocol, l4_proto, l4_direct_forward, domain, wan_port, listen_port, upstream_host, upstream_port, upstream_scheme, extra_ports_json, path_routes_json,
+	protocol, l4_proto, l4_direct_forward, domain, wan_port, listen_port, upstream_host, upstream_port, upstream_scheme, extra_ports_json, path_routes_json, endpoints_json,
 	cert_id, force_https, websocket_enabled, real_ip_enabled, client_max_body_size, custom_nginx_config,
 	router_id, status, last_error, health_status, health_latency_ms, health_checked_at, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 					svc.Name, svc.GroupName, svc.Description, svc.Icon, svc.SortOrder, svc.Visibility, svc.LANURL, svc.ExternalURL, boolToInt(svc.ExposeWAN),
-					svc.Protocol, svc.L4Proto, boolToInt(svc.L4DirectForward), svc.Domain, svc.WANPort, svc.ListenPort, svc.UpstreamHost, svc.UpstreamPort, svc.UpstreamScheme, svc.ExtraPortsJSON, svc.PathRoutesJSON,
+					svc.Protocol, svc.L4Proto, boolToInt(svc.L4DirectForward), svc.Domain, svc.WANPort, svc.ListenPort, svc.UpstreamHost, svc.UpstreamPort, svc.UpstreamScheme, svc.ExtraPortsJSON, svc.PathRoutesJSON, svc.EndpointsJSON,
 					svc.CertID, boolToInt(svc.ForceHTTPS), boolToInt(svc.WebSocketEnabled), boolToInt(svc.RealIPEnabled), svc.ClientMaxBodySize, svc.CustomNginxConfig,
 					svc.RouterID, svc.Status, svc.LastError, svc.HealthStatus, svc.HealthLatencyMs, svc.HealthCheckedAt, nonZeroTime(svc.CreatedAt, now), now)
 				if err != nil {
@@ -1036,12 +1057,12 @@ INSERT INTO services (
 				_, err := tx.ExecContext(ctx, `
 UPDATE services SET
 	group_name = ?, description = ?, icon = ?, sort_order = ?, visibility = ?, lan_url = ?, external_url = ?, expose_wan = ?,
-	protocol = ?, l4_proto = ?, l4_direct_forward = ?, domain = ?, wan_port = ?, listen_port = ?, upstream_host = ?, upstream_port = ?, upstream_scheme = ?, extra_ports_json = ?, path_routes_json = ?,
+	protocol = ?, l4_proto = ?, l4_direct_forward = ?, domain = ?, wan_port = ?, listen_port = ?, upstream_host = ?, upstream_port = ?, upstream_scheme = ?, extra_ports_json = ?, path_routes_json = ?, endpoints_json = ?,
 	cert_id = ?, force_https = ?, websocket_enabled = ?, real_ip_enabled = ?, client_max_body_size = ?, custom_nginx_config = ?,
 	router_id = ?, status = ?, last_error = ?, updated_at = ?
 WHERE id = ?`,
 					svc.GroupName, svc.Description, svc.Icon, svc.SortOrder, svc.Visibility, svc.LANURL, svc.ExternalURL, boolToInt(svc.ExposeWAN),
-					svc.Protocol, svc.L4Proto, boolToInt(svc.L4DirectForward), svc.Domain, svc.WANPort, svc.ListenPort, svc.UpstreamHost, svc.UpstreamPort, svc.UpstreamScheme, svc.ExtraPortsJSON, svc.PathRoutesJSON,
+					svc.Protocol, svc.L4Proto, boolToInt(svc.L4DirectForward), svc.Domain, svc.WANPort, svc.ListenPort, svc.UpstreamHost, svc.UpstreamPort, svc.UpstreamScheme, svc.ExtraPortsJSON, svc.PathRoutesJSON, svc.EndpointsJSON,
 					svc.CertID, boolToInt(svc.ForceHTTPS), boolToInt(svc.WebSocketEnabled), boolToInt(svc.RealIPEnabled), svc.ClientMaxBodySize, svc.CustomNginxConfig,
 					svc.RouterID, svc.Status, svc.LastError, now, existingID)
 				if err != nil {
@@ -1095,20 +1116,35 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 func getSettingsTx(ctx context.Context, tx *sql.Tx) (*models.SystemSettings, error) {
 	var cfg models.SystemSettings
 	var lanProbe, adminLANOnly int
+	var regEnabled, regVerify, pwdReset, smtpEnabled, smtpSkipTLS int
 	err := tx.QueryRowContext(ctx, `
 SELECT site_title, ddns_domain, default_wan_https_port, host_lan_ip,
        lan_probe_enabled, admin_lan_only, admin_allow_cidrs, admin_deny_status,
-       acme_email, acme_ca, default_dns_credential_id, default_portal_nav_json
+       acme_email, acme_ca, default_dns_credential_id, default_portal_nav_json,
+       registration_enabled, registration_require_email_verify, password_reset_enabled,
+       smtp_enabled, smtp_host, smtp_port, smtp_encryption, smtp_username,
+       smtp_password_enc, smtp_from_email, smtp_from_name, smtp_skip_tls_verify
 FROM system_settings WHERE id = 1`).Scan(
 		&cfg.SiteTitle, &cfg.DDNSDomain, &cfg.DefaultWANHTTPSPort, &cfg.HostLANIP,
 		&lanProbe, &adminLANOnly, &cfg.AdminAllowCIDRs, &cfg.AdminDenyStatus,
 		&cfg.ACMEEmail, &cfg.ACMECA, &cfg.DefaultDNSCredentialID, &cfg.DefaultPortalNavJSON,
+		&regEnabled, &regVerify, &pwdReset,
+		&smtpEnabled, &cfg.SMTPHost, &cfg.SMTPPort, &cfg.SMTPEncryption, &cfg.SMTPUsername,
+		&cfg.SMTPPasswordEnc, &cfg.SMTPFromEmail, &cfg.SMTPFromName, &smtpSkipTLS,
 	)
 	if err != nil {
 		return nil, err
 	}
 	cfg.LANProbeEnabled = lanProbe != 0
 	cfg.AdminLANOnly = adminLANOnly != 0
+	cfg.RegistrationEnabled = regEnabled != 0
+	cfg.RegistrationRequireEmailVerify = regVerify != 0
+	cfg.PasswordResetEnabled = pwdReset != 0
+	cfg.SMTPEnabled = smtpEnabled != 0
+	cfg.SMTPSkipTLSVerify = smtpSkipTLS != 0
+	cfg.SMTPEncryption = normalizeSMTPEncryption(cfg.SMTPEncryption)
+	cfg.SMTPPort = normalizeSMTPPort(cfg.SMTPPort, cfg.SMTPEncryption)
+	cfg.HasSMTPPassword = cfg.SMTPPasswordEnc != ""
 	if cfg.AdminDenyStatus != 404 {
 		cfg.AdminDenyStatus = 403
 	}
@@ -1127,17 +1163,27 @@ func saveSettingsTx(ctx context.Context, tx *sql.Tx, cfg *models.SystemSettings)
 	if wanPort <= 0 {
 		wanPort = 8443
 	}
+	enc := normalizeSMTPEncryption(cfg.SMTPEncryption)
+	smtpPort := normalizeSMTPPort(cfg.SMTPPort, enc)
 	now := time.Now().UTC()
 	if strings.TrimSpace(cfg.DefaultPortalNavJSON) != "" {
 		_, err := tx.ExecContext(ctx, `
 UPDATE system_settings SET
 	site_title = ?, ddns_domain = ?, default_wan_https_port = ?, host_lan_ip = ?,
 	lan_probe_enabled = ?, admin_lan_only = ?, admin_allow_cidrs = ?, admin_deny_status = ?,
-	acme_email = ?, acme_ca = ?, default_dns_credential_id = ?, default_portal_nav_json = ?, updated_at = ?
+	acme_email = ?, acme_ca = ?, default_dns_credential_id = ?, default_portal_nav_json = ?,
+	registration_enabled = ?, registration_require_email_verify = ?, password_reset_enabled = ?,
+	smtp_enabled = ?, smtp_host = ?, smtp_port = ?, smtp_encryption = ?, smtp_username = ?,
+	smtp_password_enc = ?, smtp_from_email = ?, smtp_from_name = ?, smtp_skip_tls_verify = ?,
+	updated_at = ?
 WHERE id = 1`,
 			cfg.SiteTitle, cfg.DDNSDomain, wanPort, cfg.HostLANIP,
 			boolToInt(cfg.LANProbeEnabled), boolToInt(cfg.AdminLANOnly), cfg.AdminAllowCIDRs, denyStatus,
-			cfg.ACMEEmail, cfg.ACMECA, cfg.DefaultDNSCredentialID, cfg.DefaultPortalNavJSON, now,
+			cfg.ACMEEmail, cfg.ACMECA, cfg.DefaultDNSCredentialID, cfg.DefaultPortalNavJSON,
+			boolToInt(cfg.RegistrationEnabled), boolToInt(cfg.RegistrationRequireEmailVerify), boolToInt(cfg.PasswordResetEnabled),
+			boolToInt(cfg.SMTPEnabled), strings.TrimSpace(cfg.SMTPHost), smtpPort, enc, strings.TrimSpace(cfg.SMTPUsername),
+			cfg.SMTPPasswordEnc, strings.TrimSpace(cfg.SMTPFromEmail), strings.TrimSpace(cfg.SMTPFromName), boolToInt(cfg.SMTPSkipTLSVerify),
+			now,
 		)
 		return err
 	}
@@ -1145,18 +1191,26 @@ WHERE id = 1`,
 UPDATE system_settings SET
 	site_title = ?, ddns_domain = ?, default_wan_https_port = ?, host_lan_ip = ?,
 	lan_probe_enabled = ?, admin_lan_only = ?, admin_allow_cidrs = ?, admin_deny_status = ?,
-	acme_email = ?, acme_ca = ?, default_dns_credential_id = ?, updated_at = ?
+	acme_email = ?, acme_ca = ?, default_dns_credential_id = ?,
+	registration_enabled = ?, registration_require_email_verify = ?, password_reset_enabled = ?,
+	smtp_enabled = ?, smtp_host = ?, smtp_port = ?, smtp_encryption = ?, smtp_username = ?,
+	smtp_password_enc = ?, smtp_from_email = ?, smtp_from_name = ?, smtp_skip_tls_verify = ?,
+	updated_at = ?
 WHERE id = 1`,
 		cfg.SiteTitle, cfg.DDNSDomain, wanPort, cfg.HostLANIP,
 		boolToInt(cfg.LANProbeEnabled), boolToInt(cfg.AdminLANOnly), cfg.AdminAllowCIDRs, denyStatus,
-		cfg.ACMEEmail, cfg.ACMECA, cfg.DefaultDNSCredentialID, now,
+		cfg.ACMEEmail, cfg.ACMECA, cfg.DefaultDNSCredentialID,
+		boolToInt(cfg.RegistrationEnabled), boolToInt(cfg.RegistrationRequireEmailVerify), boolToInt(cfg.PasswordResetEnabled),
+		boolToInt(cfg.SMTPEnabled), strings.TrimSpace(cfg.SMTPHost), smtpPort, enc, strings.TrimSpace(cfg.SMTPUsername),
+		cfg.SMTPPasswordEnc, strings.TrimSpace(cfg.SMTPFromEmail), strings.TrimSpace(cfg.SMTPFromName), boolToInt(cfg.SMTPSkipTLSVerify),
+		now,
 	)
 	return err
 }
 
 func listUsersTx(ctx context.Context, tx *sql.Tx) ([]models.User, error) {
 	rows, err := tx.QueryContext(ctx, `
-SELECT id, username, display_name, password_hash, role, totp_secret_enc, totp_enabled, recovery_codes_json, enabled, created_at, updated_at
+SELECT id, username, display_name, email, email_verified, password_hash, role, totp_secret_enc, totp_enabled, recovery_codes_json, enabled, created_at, updated_at
 FROM users ORDER BY id ASC`)
 	if err != nil {
 		return nil, err
@@ -1166,14 +1220,15 @@ FROM users ORDER BY id ASC`)
 	var list []models.User
 	for rows.Next() {
 		var u models.User
-		var totpEnabled, enabled int
+		var emailVerified, totpEnabled, enabled int
 		if err := rows.Scan(
-			&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.Role,
+			&u.ID, &u.Username, &u.DisplayName, &u.Email, &emailVerified, &u.PasswordHash, &u.Role,
 			&u.TOTPSecretEnc, &totpEnabled, &u.RecoveryCodesJSON, &enabled,
 			&u.CreatedAt, &u.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
+		u.EmailVerified = emailVerified != 0
 		u.TOTPEnabled = totpEnabled != 0
 		u.Enabled = enabled != 0
 		list = append(list, u)
@@ -1295,7 +1350,7 @@ FROM router_configs ORDER BY id ASC`)
 func listServicesTx(ctx context.Context, tx *sql.Tx) ([]models.Service, error) {
 	rows, err := tx.QueryContext(ctx, `
 SELECT id, name, group_name, description, icon, sort_order, visibility, lan_url, external_url, expose_wan,
-       protocol, l4_proto, l4_direct_forward, domain, wan_port, listen_port, upstream_host, upstream_port, upstream_scheme, extra_ports_json, path_routes_json,
+       protocol, l4_proto, l4_direct_forward, domain, wan_port, listen_port, upstream_host, upstream_port, upstream_scheme, extra_ports_json, path_routes_json, endpoints_json,
        cert_id, force_https, websocket_enabled, real_ip_enabled, client_max_body_size, custom_nginx_config,
        router_id, status, last_error, health_status, health_latency_ms, health_checked_at, created_at, updated_at
 FROM services ORDER BY id ASC`)

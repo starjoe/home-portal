@@ -130,7 +130,7 @@ func (s *Scheduler) Start(parentCtx context.Context) {
 		}
 	}()
 
-	// 过期会话清理（每小时）
+	// 过期会话与过期邮箱验证码清理（每小时）
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -140,6 +140,7 @@ func (s *Scheduler) Start(parentCtx context.Context) {
 			select {
 			case <-ticker.C:
 				_, _ = s.store.CleanupExpiredSessions(ctx)
+				_, _ = s.store.CleanupExpiredVerificationCodes(ctx)
 			case <-ctx.Done():
 				return
 			}

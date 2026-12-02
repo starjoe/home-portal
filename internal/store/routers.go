@@ -259,12 +259,12 @@ func (s *Store) DeleteManagedRule(ctx context.Context, id int64) error {
 	return err
 }
 
-// CountActiveServicesByPort 统计仍在共用同一路由器外网端口与协议的活跃服务数（含多端口附加映射，用于端口引用计数）
+// CountActiveServicesByPort 统计仍在共用同一路由器外网端口与协议的活跃服务数（含多业务组及多端口附加映射，用于端口引用计数）
 func (s *Store) CountActiveServicesByPort(ctx context.Context, routerID int64, proto string, wanPort int, excludeServiceID int64) (int, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, protocol, l4_proto, wan_port, listen_port, extra_ports_json FROM services
-WHERE expose_wan = 1 AND router_id = ? AND id != ? AND status IN ('running', 'drift')`,
-		routerID, excludeServiceID)
+SELECT id, router_id, protocol, l4_proto, l4_direct_forward, wan_port, listen_port, upstream_host, upstream_port, extra_ports_json, endpoints_json FROM services
+WHERE expose_wan = 1 AND id != ? AND status IN ('running', 'drift')`,
+		excludeServiceID)
 	if err != nil {
 		return 0, err
 	}
@@ -273,25 +273,32 @@ WHERE expose_wan = 1 AND router_id = ? AND id != ? AND status IN ('running', 'dr
 	targetProto := models.NormalizeTransportProto(proto)
 	count := 0
 	for rows.Next() {
-		var id int64
-		var svcProto, l4Proto, extraJSON string
-		var svcWANPort, svcListenPort int
-		if err := rows.Scan(&id, &svcProto, &l4Proto, &svcWANPort, &svcListenPort, &extraJSON); err != nil {
+		var id, svcRouterID int64
+		var svcProto, l4Proto, upstreamHost, extraJSON, endpointsJSON string
+		var l4Direct, svcWANPort, svcListenPort, upstreamPort int
+		if err := rows.Scan(&id, &svcRouterID, &svcProto, &l4Proto, &l4Direct, &svcWANPort, &svcListenPort, &upstreamHost, &upstreamPort, &extraJSON, &endpointsJSON); err != nil {
 			return 0, err
 		}
 		svc := models.Service{
-			ID:         id,
-			ExposeWAN:  true,
-			Protocol:   svcProto,
-			L4Proto:    l4Proto,
-			WANPort:    svcWANPort,
-			ListenPort: svcListenPort,
+			ID:              id,
+			RouterID:        svcRouterID,
+			ExposeWAN:       true,
+			Protocol:        svcProto,
+			L4Proto:         l4Proto,
+			L4DirectForward: l4Direct != 0,
+			WANPort:         svcWANPort,
+			ListenPort:      svcListenPort,
+			UpstreamHost:    upstreamHost,
+			UpstreamPort:    upstreamPort,
 		}
 		if extraJSON != "" {
 			_ = json.Unmarshal([]byte(extraJSON), &svc.ExtraPorts)
 		}
+		if endpointsJSON != "" {
+			_ = json.Unmarshal([]byte(endpointsJSON), &svc.Endpoints)
+		}
 		for _, ep := range svc.ExposedPortEndpoints() {
-			if ep.WANPort == wanPort && (ep.Proto == targetProto || ep.Proto == models.L4ProtoTCPUDP || targetProto == models.L4ProtoTCPUDP) {
+			if ep.RouterID == routerID && ep.WANPort == wanPort && (ep.Proto == targetProto || ep.Proto == models.L4ProtoTCPUDP || targetProto == models.L4ProtoTCPUDP) {
 				count++
 				break
 			}

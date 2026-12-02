@@ -17,6 +17,7 @@ const errorMsg = ref('')
 const form = reactive({
   username: 'admin',
   display_name: isEn.value ? 'Home Admin' : '家庭管理员',
+  email: '',
   password: '',
   site_title: isEn.value ? 'HomeLab Portal' : '家庭网络门户',
   ddns_domain: '',
@@ -89,6 +90,23 @@ async function handleSetup() {
               class="hl-input"
             />
           </div>
+        </div>
+
+        <div>
+          <label for="setup-email" class="hl-label">{{ L('管理员邮箱（可选，用于找回密码）', 'Admin Email (optional, for password recovery)') }}</label>
+          <input
+            id="setup-email"
+            name="email"
+            v-model="form.email"
+            type="email"
+            autocomplete="email"
+            spellcheck="false"
+            enterkeyhint="next"
+            placeholder="admin@example.com"
+            data-error="setup-email-error"
+            class="hl-input"
+          />
+          <span id="setup-email-error" class="mwg-field-error">{{ L('请输入有效的邮箱地址，例如 you@example.com', 'Enter a valid email address like you@example.com') }}</span>
         </div>
 
         <div>

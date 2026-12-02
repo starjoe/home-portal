@@ -7,6 +7,8 @@ const router = createRouter({
     { path: '/', name: 'portal', component: () => import('@/views/PortalView.vue') },
     { path: '/setup', name: 'setup', component: () => import('@/views/SetupView.vue') },
     { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue') },
+    { path: '/register', name: 'register', component: () => import('@/views/RegisterView.vue') },
+    { path: '/forgot-password', name: 'forgot-password', component: () => import('@/views/ForgotPasswordView.vue') },
     {
       path: '/admin',
       component: () => import('@/components/AppLayout.vue'),
@@ -52,6 +54,9 @@ router.beforeEach(async (to) => {
     return { name: 'portal' }
   }
   if (auth.initialized && to.name === 'setup') {
+    return { name: 'portal' }
+  }
+  if (auth.authenticated && (to.name === 'register' || to.name === 'forgot-password')) {
     return { name: 'portal' }
   }
 

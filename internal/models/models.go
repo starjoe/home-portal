@@ -79,6 +79,8 @@ type User struct {
 	ID                int64     `json:"id"`
 	Username          string    `json:"username"`
 	DisplayName       string    `json:"display_name"`
+	Email             string    `json:"email"`
+	EmailVerified     bool      `json:"email_verified"`
 	PasswordHash      string    `json:"-"`
 	Role              string    `json:"role"`
 	TOTPSecretEnc     string    `json:"-"`
@@ -87,6 +89,25 @@ type User struct {
 	Enabled           bool      `json:"enabled"`
 	CreatedAt         time.Time `json:"created_at"`
 	UpdatedAt         time.Time `json:"updated_at"`
+}
+
+// 邮件验证码用途常量
+const (
+	VerifyPurposeRegister      = "register"
+	VerifyPurposeResetPassword = "reset_password"
+)
+
+// EmailVerificationCode 邮箱一次性验证码记录
+type EmailVerificationCode struct {
+	ID        int64      `json:"id"`
+	Email     string     `json:"email"`
+	Purpose   string     `json:"purpose"`
+	CodeHash  string     `json:"-"`
+	ClientIP  string     `json:"client_ip"`
+	Attempts  int        `json:"attempts"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	UsedAt    *time.Time `json:"used_at"`
+	CreatedAt time.Time  `json:"created_at"`
 }
 
 // Session 登录会话模型
@@ -102,18 +123,42 @@ type Session struct {
 
 // SystemSettings 全局系统配置
 type SystemSettings struct {
-	SiteTitle              string `json:"site_title"`
-	DDNSDomain             string `json:"ddns_domain"`
-	DefaultWANHTTPSPort    int    `json:"default_wan_https_port"`
-	HostLANIP              string `json:"host_lan_ip"`
-	LANProbeEnabled        bool   `json:"lan_probe_enabled"`
-	AdminLANOnly           bool   `json:"admin_lan_only"`
-	AdminAllowCIDRs        string `json:"admin_allow_cidrs"`
-	AdminDenyStatus        int    `json:"admin_deny_status"`
-	ACMEEmail              string `json:"acme_email"`
-	ACMECA                 string `json:"acme_ca"`
-	DefaultDNSCredentialID int64  `json:"default_dns_credential_id"`
-	DefaultPortalNavJSON   string `json:"default_portal_nav_json,omitempty"`
+	SiteTitle                      string `json:"site_title"`
+	DDNSDomain                     string `json:"ddns_domain"`
+	DefaultWANHTTPSPort            int    `json:"default_wan_https_port"`
+	HostLANIP                      string `json:"host_lan_ip"`
+	LANProbeEnabled                bool   `json:"lan_probe_enabled"`
+	AdminLANOnly                   bool   `json:"admin_lan_only"`
+	AdminAllowCIDRs                string `json:"admin_allow_cidrs"`
+	AdminDenyStatus                int    `json:"admin_deny_status"`
+	ACMEEmail                      string `json:"acme_email"`
+	ACMECA                         string `json:"acme_ca"`
+	DefaultDNSCredentialID         int64  `json:"default_dns_credential_id"`
+	DefaultPortalNavJSON           string `json:"default_portal_nav_json,omitempty"`
+	RegistrationEnabled            bool   `json:"registration_enabled"`
+	RegistrationRequireEmailVerify bool   `json:"registration_require_email_verify"`
+	PasswordResetEnabled           bool   `json:"password_reset_enabled"`
+	SMTPEnabled                    bool   `json:"smtp_enabled"`
+	SMTPHost                       string `json:"smtp_host"`
+	SMTPPort                       int    `json:"smtp_port"`
+	SMTPEncryption                 string `json:"smtp_encryption"`
+	SMTPUsername                   string `json:"smtp_username"`
+	SMTPPasswordEnc                string `json:"-"`
+	HasSMTPPassword                bool   `json:"has_smtp_password"`
+	SMTPFromEmail                  string `json:"smtp_from_email"`
+	SMTPFromName                   string `json:"smtp_from_name"`
+	SMTPSkipTLSVerify              bool   `json:"smtp_skip_tls_verify"`
+}
+
+// IsSMTPReady 判断是否已开启并配置了可用的 SMTP 发信参数
+func (s *SystemSettings) IsSMTPReady() bool {
+	if s == nil || !s.SMTPEnabled {
+		return false
+	}
+	if strings.TrimSpace(s.SMTPHost) == "" {
+		return false
+	}
+	return strings.TrimSpace(s.SMTPFromEmail) != "" || strings.TrimSpace(s.SMTPUsername) != ""
 }
 
 // DNSCredential DNS-01 凭证（config_enc 密文仅在后端解密使用）
@@ -207,12 +252,39 @@ type ServicePathRoute struct {
 
 // PortEndpoint 描述一条归一化后的路由器/Nginx 外网暴露端口端点
 type PortEndpoint struct {
+	RouterID   int64
 	Proto      string
 	WANPort    int
 	ListenPort int
 	TargetIP   string // 直通模式为上游 IP（为空回退至 Service.UpstreamHost）；非直通为空（由编排器填入 settings.HostLANIP）
 	TargetPort int    // 直通模式为上游端口（<=0 回退 WANPort）；非直通为 ListenPort
 	Direct     bool   // true 表示路由器直接 DNAT 到上游，跳过 Nginx Stream
+}
+
+// ServiceEndpoint 描述单个应用内的一条独立外网反代或端口转发业务
+type ServiceEndpoint struct {
+	ID                string               `json:"id,omitempty"`
+	Name              string               `json:"name,omitempty"`
+	IsPrimary         bool                 `json:"is_primary,omitempty"`
+	Protocol          string               `json:"protocol"` // "l7" | "l4"
+	RouterID          int64                `json:"router_id"`
+	Domain            string               `json:"domain,omitempty"`
+	WANPort           int                  `json:"wan_port,omitempty"`
+	ListenPort        int                  `json:"listen_port,omitempty"`
+	UpstreamScheme    string               `json:"upstream_scheme,omitempty"`
+	UpstreamHost      string               `json:"upstream_host,omitempty"`
+	UpstreamPort      int                  `json:"upstream_port,omitempty"`
+	CertID            int64                `json:"cert_id,omitempty"`
+	ForceHTTPS        bool                 `json:"force_https"`
+	WebSocketEnabled  bool                 `json:"websocket_enabled"`
+	RealIPEnabled     bool                 `json:"real_ip_enabled"`
+	AutoIssueCert     *bool                `json:"auto_issue_cert,omitempty"`
+	ClientMaxBodySize string               `json:"client_max_body_size,omitempty"`
+	CustomNginxConfig string               `json:"custom_nginx_config,omitempty"`
+	PathRoutes        []ServicePathRoute   `json:"path_routes,omitempty"`
+	L4Proto           string               `json:"l4_proto,omitempty"`
+	L4DirectForward   bool                 `json:"l4_direct_forward,omitempty"`
+	ExtraPorts        []ServicePortMapping `json:"extra_ports,omitempty"`
 }
 
 // NormalizeTransportProto 规范化传输层协议为 tcp / udp / tcp/udp
@@ -252,6 +324,8 @@ type Service struct {
 	ExtraPorts        []ServicePortMapping `json:"extra_ports"`
 	PathRoutesJSON    string               `json:"-"`
 	PathRoutes        []ServicePathRoute   `json:"path_routes"`
+	EndpointsJSON     string               `json:"-"`
+	Endpoints         []ServiceEndpoint    `json:"endpoints"`
 	CertID            int64                `json:"cert_id"`
 	ForceHTTPS        bool                 `json:"force_https"`
 	WebSocketEnabled  bool                 `json:"websocket_enabled"`
@@ -268,15 +342,189 @@ type Service struct {
 	UpdatedAt         time.Time            `json:"updated_at"`
 }
 
-// ExposedPortEndpoints 返回开启外网暴露时该应用占用的全部外网端口与协议列表（主端口 + 附加端口）
-func (s *Service) ExposedPortEndpoints() []PortEndpoint {
+// EffectiveEndpoints 返回开启外网暴露后归一化后的全部业务列表（若未配置 Endpoints 则自动回退构造主业务）
+func (s *Service) EffectiveEndpoints() []ServiceEndpoint {
 	if s == nil || !s.ExposeWAN {
 		return nil
 	}
-	mainHost := strings.TrimSpace(s.UpstreamHost)
-	seen := make(map[string]struct{}, 1+len(s.ExtraPorts))
-	out := make([]PortEndpoint, 0, 1+len(s.ExtraPorts))
-	add := func(proto string, wanPort, listenPort int, direct bool, upstreamHost string, upstreamPort int) {
+	cloneExtraPorts := func(src []ServicePortMapping) []ServicePortMapping {
+		if len(src) == 0 {
+			return nil
+		}
+		out := make([]ServicePortMapping, len(src))
+		copy(out, src)
+		return out
+	}
+	clonePathRoutes := func(src []ServicePathRoute) []ServicePathRoute {
+		if len(src) == 0 {
+			return nil
+		}
+		out := make([]ServicePathRoute, len(src))
+		copy(out, src)
+		return out
+	}
+	normalizeEP := func(ep ServiceEndpoint) ServiceEndpoint {
+		if strings.ToLower(strings.TrimSpace(ep.Protocol)) == ProtocolL4 {
+			ep.Protocol = ProtocolL4
+		} else {
+			ep.Protocol = ProtocolL7
+		}
+		ep.L4Proto = NormalizeTransportProto(ep.L4Proto)
+		if strings.ToLower(strings.TrimSpace(ep.UpstreamScheme)) == "https" {
+			ep.UpstreamScheme = "https"
+		} else {
+			ep.UpstreamScheme = "http"
+		}
+		ep.ClientMaxBodySize = strings.TrimSpace(ep.ClientMaxBodySize)
+		if ep.ClientMaxBodySize == "" {
+			ep.ClientMaxBodySize = "100m"
+		}
+		if ep.RouterID <= 0 {
+			ep.RouterID = s.RouterID
+		}
+		ep.ExtraPorts = cloneExtraPorts(ep.ExtraPorts)
+		ep.PathRoutes = clonePathRoutes(ep.PathRoutes)
+		return ep
+	}
+
+	if len(s.Endpoints) > 0 {
+		out := make([]ServiceEndpoint, 0, len(s.Endpoints))
+		for _, ep := range s.Endpoints {
+			out = append(out, normalizeEP(ep))
+		}
+		return out
+	}
+
+	return []ServiceEndpoint{normalizeEP(ServiceEndpoint{
+		ID:                "primary",
+		Name:              s.Name,
+		IsPrimary:         true,
+		Protocol:          s.Protocol,
+		RouterID:          s.RouterID,
+		Domain:            s.Domain,
+		WANPort:           s.WANPort,
+		ListenPort:        s.ListenPort,
+		UpstreamScheme:    s.UpstreamScheme,
+		UpstreamHost:      s.UpstreamHost,
+		UpstreamPort:      s.UpstreamPort,
+		CertID:            s.CertID,
+		ForceHTTPS:        s.ForceHTTPS,
+		WebSocketEnabled:  s.WebSocketEnabled,
+		RealIPEnabled:     s.RealIPEnabled,
+		ClientMaxBodySize: s.ClientMaxBodySize,
+		CustomNginxConfig: s.CustomNginxConfig,
+		PathRoutes:        s.PathRoutes,
+		L4Proto:           s.L4Proto,
+		L4DirectForward:   s.L4DirectForward,
+		ExtraPorts:        s.ExtraPorts,
+	})}
+}
+
+// PrimaryEndpoint 从有效业务列表中选择主业务（优先 IsPrimary 的 L7，其次首条 L7，否则首条）
+func (s *Service) PrimaryEndpoint() *ServiceEndpoint {
+	eps := s.EffectiveEndpoints()
+	if len(eps) == 0 {
+		return nil
+	}
+	for i := range eps {
+		if eps[i].IsPrimary && eps[i].Protocol == ProtocolL7 {
+			cp := eps[i]
+			return &cp
+		}
+	}
+	for i := range eps {
+		if eps[i].Protocol == ProtocolL7 {
+			cp := eps[i]
+			return &cp
+		}
+	}
+	for i := range eps {
+		if eps[i].IsPrimary {
+			cp := eps[i]
+			return &cp
+		}
+	}
+	cp := eps[0]
+	return &cp
+}
+
+// SyncLegacyFieldsFromEndpoints 当配置了多业务组 Endpoints 时，将主业务字段同步到 Service 顶层兼容字段
+func (s *Service) SyncLegacyFieldsFromEndpoints() {
+	if s == nil || len(s.Endpoints) == 0 {
+		return
+	}
+	primary := s.PrimaryEndpoint()
+	if primary == nil {
+		return
+	}
+	s.Protocol = primary.Protocol
+	s.Domain = primary.Domain
+	s.WANPort = primary.WANPort
+	s.ListenPort = primary.ListenPort
+	s.UpstreamHost = primary.UpstreamHost
+	s.UpstreamPort = primary.UpstreamPort
+	s.UpstreamScheme = primary.UpstreamScheme
+	s.CertID = primary.CertID
+	s.ForceHTTPS = primary.ForceHTTPS
+	s.WebSocketEnabled = primary.WebSocketEnabled
+	s.RealIPEnabled = primary.RealIPEnabled
+	s.ClientMaxBodySize = primary.ClientMaxBodySize
+	s.CustomNginxConfig = primary.CustomNginxConfig
+	if len(primary.PathRoutes) > 0 {
+		s.PathRoutes = make([]ServicePathRoute, len(primary.PathRoutes))
+		copy(s.PathRoutes, primary.PathRoutes)
+	} else {
+		s.PathRoutes = []ServicePathRoute{}
+	}
+	s.L4Proto = primary.L4Proto
+	s.L4DirectForward = primary.L4DirectForward
+	if len(primary.ExtraPorts) > 0 {
+		s.ExtraPorts = make([]ServicePortMapping, len(primary.ExtraPorts))
+		copy(s.ExtraPorts, primary.ExtraPorts)
+	} else {
+		s.ExtraPorts = []ServicePortMapping{}
+	}
+	if s.RouterID <= 0 && primary.RouterID > 0 {
+		s.RouterID = primary.RouterID
+	}
+}
+
+// AllDomains 返回该服务配置的所有去重 L7 外网反代域名（小写去空白）
+func (s *Service) AllDomains() []string {
+	if s == nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	out := make([]string, 0, len(s.Endpoints)+1)
+	add := func(raw string) {
+		d := strings.ToLower(strings.TrimSpace(raw))
+		if d == "" {
+			return
+		}
+		if _, ok := seen[d]; ok {
+			return
+		}
+		seen[d] = struct{}{}
+		out = append(out, d)
+	}
+	for _, ep := range s.Endpoints {
+		if ep.Protocol == "" || ep.Protocol == ProtocolL7 {
+			add(ep.Domain)
+		}
+	}
+	add(s.Domain)
+	return out
+}
+
+// ExposedPortEndpoints 返回开启外网暴露时该应用占用的全部外网端口与协议列表（覆盖所有业务及附加端口）
+func (s *Service) ExposedPortEndpoints() []PortEndpoint {
+	eps := s.EffectiveEndpoints()
+	if len(eps) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(eps)*2)
+	out := make([]PortEndpoint, 0, len(eps)*2)
+	add := func(routerID int64, proto string, wanPort, listenPort int, direct bool, upstreamHost string, upstreamPort int, fallbackHost string) {
 		if wanPort <= 0 {
 			return
 		}
@@ -284,12 +532,13 @@ func (s *Service) ExposedPortEndpoints() []PortEndpoint {
 		if listenPort <= 0 {
 			listenPort = wanPort
 		}
-		key := p + ":" + strconv.Itoa(wanPort)
+		key := strconv.FormatInt(routerID, 10) + ":" + p + ":" + strconv.Itoa(wanPort)
 		if _, ok := seen[key]; ok {
 			return
 		}
 		seen[key] = struct{}{}
 		ep := PortEndpoint{
+			RouterID:   routerID,
 			Proto:      p,
 			WANPort:    wanPort,
 			ListenPort: listenPort,
@@ -298,7 +547,7 @@ func (s *Service) ExposedPortEndpoints() []PortEndpoint {
 		if direct {
 			tIP := strings.TrimSpace(upstreamHost)
 			if tIP == "" {
-				tIP = mainHost
+				tIP = fallbackHost
 			}
 			tPort := upstreamPort
 			if tPort <= 0 {
@@ -312,14 +561,20 @@ func (s *Service) ExposedPortEndpoints() []PortEndpoint {
 		out = append(out, ep)
 	}
 
-	if s.Protocol == ProtocolL4 {
-		add(s.L4Proto, s.WANPort, s.ListenPort, s.L4DirectForward, mainHost, s.UpstreamPort)
-	} else {
-		add(L4ProtoTCP, s.WANPort, s.ListenPort, false, "", 0)
-	}
-
-	for _, ep := range s.ExtraPorts {
-		add(ep.Proto, ep.WANPort, ep.ListenPort, s.L4DirectForward, ep.UpstreamHost, ep.UpstreamPort)
+	for _, item := range eps {
+		rid := item.RouterID
+		if rid <= 0 {
+			rid = s.RouterID
+		}
+		mainHost := strings.TrimSpace(item.UpstreamHost)
+		if item.Protocol == ProtocolL4 {
+			add(rid, item.L4Proto, item.WANPort, item.ListenPort, item.L4DirectForward, mainHost, item.UpstreamPort, mainHost)
+		} else {
+			add(rid, L4ProtoTCP, item.WANPort, item.ListenPort, false, "", 0, mainHost)
+		}
+		for _, extra := range item.ExtraPorts {
+			add(rid, extra.Proto, extra.WANPort, extra.ListenPort, item.L4DirectForward, extra.UpstreamHost, extra.UpstreamPort, mainHost)
+		}
 	}
 	return out
 }

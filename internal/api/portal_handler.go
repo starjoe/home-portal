@@ -110,6 +110,9 @@ type PortalServiceDTO struct {
 	L4Proto         string                        `json:"l4_proto"`
 	L4DirectForward bool                          `json:"l4_direct_forward"`
 	ExtraPorts      []models.ServicePortMapping   `json:"extra_ports"`
+	EndpointsCount  int                           `json:"endpoints_count"`
+	L7Count         int                           `json:"l7_count"`
+	L4PortCount     int                           `json:"l4_port_count"`
 	Status          string                        `json:"status"`
 	HealthStatus    string `json:"health_status"`
 	HealthLatencyMs int64  `json:"health_latency_ms"`
@@ -159,6 +162,7 @@ func (h *PortalHandler) ListPortalServices(c *gin.Context) {
 		if resolveServiceProbeTarget(&svc) != "" || strings.HasPrefix(svc.Icon, "http://") || strings.HasPrefix(svc.Icon, "https://") {
 			faviconURL = fmt.Sprintf("/api/portal/services/%d/favicon", svc.ID)
 		}
+		epCount, l7Count, l4PortCount := summarizeServiceEndpoints(&svc)
 		items = append(items, PortalServiceDTO{
 			ID:              svc.ID,
 			Name:            svc.Name,
@@ -176,6 +180,9 @@ func (h *PortalHandler) ListPortalServices(c *gin.Context) {
 			L4Proto:         svc.L4Proto,
 			L4DirectForward: svc.L4DirectForward,
 			ExtraPorts:      svc.ExtraPorts,
+			EndpointsCount:  epCount,
+			L7Count:         l7Count,
+			L4PortCount:     l4PortCount,
 			Status:          svc.Status,
 			HealthStatus:    svc.HealthStatus,
 			HealthLatencyMs: svc.HealthLatencyMs,
@@ -211,40 +218,68 @@ func isVisibleForRole(visibility, role string) bool {
 	}
 }
 
+func summarizeServiceEndpoints(svc *models.Service) (total int, l7Count int, l4PortCount int) {
+	if svc == nil || !svc.ExposeWAN {
+		return 0, 0, 0
+	}
+	eps := svc.EffectiveEndpoints()
+	total = len(eps)
+	for _, ep := range eps {
+		if ep.Protocol == models.ProtocolL7 {
+			l7Count++
+			l4PortCount += len(ep.ExtraPorts)
+		} else {
+			l4PortCount += 1 + len(ep.ExtraPorts)
+		}
+	}
+	return total, l7Count, l4PortCount
+}
+
 func buildWANURL(svc *models.Service, settings *models.SystemSettings) string {
 	if !svc.ExposeWAN {
 		return strings.TrimSpace(svc.ExternalURL)
 	}
-	if svc.Protocol == models.ProtocolL4 {
+	primary := svc.PrimaryEndpoint()
+	proto := svc.Protocol
+	domain := svc.Domain
+	forceHTTPS := svc.ForceHTTPS
+	wanPort := svc.WANPort
+	if primary != nil {
+		proto = primary.Protocol
+		domain = primary.Domain
+		forceHTTPS = primary.ForceHTTPS
+		wanPort = primary.WANPort
+	}
+	if proto == models.ProtocolL4 {
 		host := ""
 		if settings != nil {
 			host = settings.DDNSDomain
 		}
 		if host == "" {
-			host = svc.Domain
+			host = domain
 		}
-		if host == "" || svc.WANPort <= 0 {
+		if host == "" || wanPort <= 0 {
 			return ""
 		}
-		return fmt.Sprintf("%s:%d", host, svc.WANPort)
+		return fmt.Sprintf("%s:%d", host, wanPort)
 	}
 
-	if svc.Domain == "" {
+	if domain == "" {
 		return ""
 	}
 	scheme := "http"
-	if svc.ForceHTTPS {
+	if forceHTTPS {
 		scheme = "https"
 	}
-	port := svc.WANPort
+	port := wanPort
 	if port <= 0 && settings != nil {
 		port = settings.DefaultWANHTTPSPort
 	}
 	var baseURL string
 	if (scheme == "https" && port == 443) || (scheme == "http" && port == 80) || port <= 0 {
-		baseURL = fmt.Sprintf("%s://%s", scheme, svc.Domain)
+		baseURL = fmt.Sprintf("%s://%s", scheme, domain)
 	} else {
-		baseURL = fmt.Sprintf("%s://%s:%d", scheme, svc.Domain, port)
+		baseURL = fmt.Sprintf("%s://%s:%d", scheme, domain, port)
 	}
 
 	ext := strings.TrimSpace(svc.ExternalURL)
