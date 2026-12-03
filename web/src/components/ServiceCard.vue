@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import {
   Globe, Film, HardDrive, Home, Terminal, Shield, Gamepad2,
-  Database, Camera, Cloud, Server, Download, Copy, Check, ExternalLink, Lock
+  Database, Camera, Cloud, Server, Download, Copy, Check, ExternalLink, Lock, GripVertical
 } from 'lucide-vue-next'
 import { api, type PortalService, type ServicePreviewMeta } from '@/api/client'
 import type { CardDensity, PortalTheme, PortalViewMode } from '@/utils/portalTheme'
@@ -16,6 +16,15 @@ const props = defineProps<{
   viewMode: PortalViewMode
   density: CardDensity
   enableLiveIframe: boolean
+  manageMode?: boolean
+  isDragging?: boolean
+  isKeyboardGrabbed?: boolean
+  dragDisabled?: boolean
+}>()
+
+const emit = defineEmits<{
+  (e: 'drag-handle-keydown', event: KeyboardEvent): void
+  (e: 'drag-handle-blur'): void
 }>()
 
 const copied = ref(false)
@@ -223,7 +232,9 @@ async function copyAddress() {
       'service-card-shell group relative flex items-center gap-3 rounded-2xl border transition-[transform,border-color,background-color,box-shadow] duration-200',
       theme.cardBg,
       densityClasses.pad,
-      hasNavigableLink ? `hover:-translate-y-0.5 ${theme.cardHover}` : ''
+      manageMode && !dragDisabled ? 'cursor-grab' : '',
+      isDragging || isKeyboardGrabbed ? 'ring-2 ring-[var(--brand-accent)]/60 shadow-2xl' : '',
+      !manageMode && hasNavigableLink ? `hover:-translate-y-0.5 ${theme.cardHover}` : ''
     ]"
   >
     <div :class="['relative flex shrink-0 items-center justify-center border overflow-hidden', theme.iconBox, densityClasses.iconWrap]">
@@ -249,7 +260,7 @@ async function copyAddress() {
       <div class="flex items-center gap-1.5">
         <h3 :class="['truncate font-semibold tracking-tight', theme.textPrimary, densityClasses.title]">
           <a
-            v-if="hasNavigableLink"
+            v-if="hasNavigableLink && !manageMode"
             :href="targetAddress"
             target="_blank"
             rel="noopener noreferrer"
@@ -265,7 +276,25 @@ async function copyAddress() {
         {{ service.health_status === 'online' ? `${service.health_latency_ms}ms · ` : '' }}{{ activeChannelLabel }}
       </div>
     </div>
-    <ExternalLink v-if="hasNavigableLink" :class="['h-3.5 w-3.5 shrink-0 opacity-0 group-hover:opacity-75 transition-opacity duration-150', theme.textSecondary]" aria-hidden="true" />
+    <button
+      v-if="manageMode"
+      type="button"
+      data-drag-handle
+      :disabled="dragDisabled"
+      :aria-pressed="Boolean(isKeyboardGrabbed)"
+      :aria-label="L(`拖动或按空格调整 ${service.name} 位置`, `Drag or press Space to reorder ${service.name}`)"
+      :title="dragDisabled ? L('请先清空搜索关键词再排序', 'Clear search filter to reorder') : L('拖动排序（键盘可按空格抓取）', 'Drag to reorder (Space to grab)')"
+      @keydown="emit('drag-handle-keydown', $event)"
+      @blur="emit('drag-handle-blur')"
+      :class="[
+        'portal-drag-handle relative z-10 shrink-0 rounded-lg border p-1 transition-[background-color,color,opacity] duration-150',
+        dragDisabled ? 'opacity-35 cursor-not-allowed' : 'cursor-grab active:cursor-grabbing',
+        isKeyboardGrabbed ? theme.pillActive : theme.subtleBtn
+      ]"
+    >
+      <GripVertical class="h-3.5 w-3.5" aria-hidden="true" />
+    </button>
+    <ExternalLink v-else-if="hasNavigableLink" :class="['h-3.5 w-3.5 shrink-0 opacity-0 group-hover:opacity-75 transition-opacity duration-150', theme.textSecondary]" aria-hidden="true" />
   </article>
 
   <!-- 页面预览模式 / 标准卡片模式 -->
@@ -275,7 +304,9 @@ async function copyAddress() {
       'service-card-shell group relative flex flex-col justify-between overflow-hidden rounded-2xl border transition-[transform,border-color,background-color,box-shadow] duration-200',
       theme.cardBg,
       viewMode === 'preview' ? '' : densityClasses.pad,
-      hasNavigableLink ? `hover:-translate-y-0.5 ${theme.cardHover}` : ''
+      manageMode && !dragDisabled ? 'cursor-grab' : '',
+      isDragging || isKeyboardGrabbed ? 'ring-2 ring-[var(--brand-accent)]/60 shadow-2xl' : '',
+      !manageMode && hasNavigableLink ? `hover:-translate-y-0.5 ${theme.cardHover}` : ''
     ]"
   >
     <!-- 迷你浏览器预览窗（仅 preview 模式展示） -->
@@ -376,7 +407,7 @@ async function copyAddress() {
             <div class="flex items-center gap-1.5">
               <h3 :class="['truncate font-semibold tracking-tight', theme.textPrimary, densityClasses.title]">
                 <a
-                  v-if="hasNavigableLink"
+                  v-if="hasNavigableLink && !manageMode"
                   :href="targetAddress"
                   target="_blank"
                   rel="noopener noreferrer"
@@ -425,23 +456,43 @@ async function copyAddress() {
 
         <div class="relative z-10 flex items-center gap-1.5 ml-auto">
           <button
-            v-if="targetAddress"
+            v-if="manageMode"
             type="button"
-            @click.stop.prevent="copyAddress"
+            data-drag-handle
+            :disabled="dragDisabled"
+            :aria-pressed="Boolean(isKeyboardGrabbed)"
+            :aria-label="L(`拖动或按空格调整 ${service.name} 位置`, `Drag or press Space to reorder ${service.name}`)"
+            :title="dragDisabled ? L('请先清空搜索关键词再排序', 'Clear search filter to reorder') : L('拖动排序（键盘可按空格抓取）', 'Drag to reorder (Space to grab)')"
+            @keydown="emit('drag-handle-keydown', $event)"
+            @blur="emit('drag-handle-blur')"
             :class="[
-              'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition-[background-color,color,opacity] duration-150 cursor-pointer',
-              copied || isL4
-                ? `opacity-100 ${theme.subtleBtn} border`
-                : `opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-white/[0.08] ${theme.textSecondary}`
+              'portal-drag-handle inline-flex items-center gap-1 rounded-lg border px-1.5 py-1 text-xs transition-[background-color,color,opacity] duration-150',
+              dragDisabled ? 'opacity-35 cursor-not-allowed' : 'cursor-grab active:cursor-grabbing',
+              isKeyboardGrabbed ? theme.pillActive : theme.subtleBtn
             ]"
-            :aria-label="L(`复制 ${service.name} 访问地址`, `Copy URL for ${service.name}`)"
-            :title="targetAddress"
           >
-            <Check v-if="copied" class="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-            <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{{ copied ? L('已复制', 'Copied') : (isL4 ? targetAddress : L('复制', 'Copy')) }}</span>
+            <GripVertical class="h-3.5 w-3.5" aria-hidden="true" />
           </button>
-          <ExternalLink v-if="hasNavigableLink" :class="['h-3.5 w-3.5 opacity-55 group-hover:opacity-100 transition-opacity duration-150', theme.textMuted]" aria-hidden="true" />
+          <template v-else>
+            <button
+              v-if="targetAddress"
+              type="button"
+              @click.stop.prevent="copyAddress"
+              :class="[
+                'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition-[background-color,color,opacity] duration-150 cursor-pointer',
+                copied || isL4
+                  ? `opacity-100 ${theme.subtleBtn} border`
+                  : `opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-white/[0.08] ${theme.textSecondary}`
+              ]"
+              :aria-label="L(`复制 ${service.name} 访问地址`, `Copy URL for ${service.name}`)"
+              :title="targetAddress"
+            >
+              <Check v-if="copied" class="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+              <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{{ copied ? L('已复制', 'Copied') : (isL4 ? targetAddress : L('复制', 'Copy')) }}</span>
+            </button>
+            <ExternalLink v-if="hasNavigableLink" :class="['h-3.5 w-3.5 opacity-55 group-hover:opacity-100 transition-opacity duration-150', theme.textMuted]" aria-hidden="true" />
+          </template>
         </div>
       </div>
     </div>

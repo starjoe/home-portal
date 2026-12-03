@@ -229,7 +229,7 @@ export const PORTAL_THEMES: PortalTheme[] = [
     pillIdle: 'border-white/[0.12] bg-white/[0.06] text-slate-200 hover:bg-white/[0.12] hover:text-white',
     inputCls: 'border-white/[0.16] bg-white/[0.08] text-white placeholder:text-slate-300/60 focus:border-sky-300',
     subtleBtn: 'portal-subtle-btn border-white/[0.18] text-slate-100 hover:border-white/[0.3] backdrop-blur-md',
-    accentBtn: 'bg-white text-slate-950 font-semibold hover:bg-sky-100 shadow-sm',
+    accentBtn: 'bg-sky-400 text-slate-950 font-semibold hover:bg-sky-300 shadow-[0_1px_2px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.3)]',
     accentText: 'text-sky-300',
     accentSoft: 'bg-white/15 text-white border-white/25',
     segmentedBg: 'portal-chip border-white/[0.16] backdrop-blur-md',

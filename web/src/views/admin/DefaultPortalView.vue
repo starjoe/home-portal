@@ -87,6 +87,9 @@ function applyLoadedConfig(next: DefaultPortalConfig) {
   config.version = next.version
   config.initialized = next.initialized
   config.bookmarks = next.bookmarks
+  config.itemOrder = next.itemOrder || []
+  config.groupOrder = next.groupOrder || []
+  config.showGroupBar = next.showGroupBar
   config.customEngines = next.customEngines
   config.activeEngineId = next.activeEngineId
   config.translateProvider = next.translateProvider

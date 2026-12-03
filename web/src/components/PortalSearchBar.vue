@@ -292,6 +292,15 @@ function handleAddEngine() {
 }
 
 function handleGlobalKeydown(e: KeyboardEvent) {
+  if (typeof document !== 'undefined' && document.querySelector('dialog[open]')) {
+    return
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+    e.preventDefault()
+    inputEl.value?.focus()
+    inputEl.value?.select()
+    return
+  }
   if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
     const codeMatch = /^Digit([1-9])$/.exec(e.code)
     const digitStr = codeMatch ? codeMatch[1] : (e.key >= '1' && e.key <= '9' ? e.key : '')
@@ -454,6 +463,19 @@ onBeforeUnmount(() => {
           ]"
         />
       </div>
+
+      <kbd
+        v-if="!query && !isFocused"
+        aria-hidden="true"
+        :class="[
+          'hidden sm:inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 font-mono text-[11px] leading-none opacity-55 select-none',
+          theme.divider,
+          theme.textMuted
+        ]"
+        :title="L('按 / 或 Ctrl+K 聚焦搜索框', 'Press / or Ctrl+K to focus search')"
+      >
+        /
+      </kbd>
 
       <button
         v-if="query"

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, useId, watch } from 'vue'
 import {
   Palette, Image as ImageIcon, Sparkles, Globe, Upload, Check,
-  Trash2, AlertCircle, RefreshCw, LayoutGrid, Rows3, Monitor
+  Trash2, AlertCircle, RefreshCw, LayoutGrid, Rows3, Monitor, X, Languages
 } from 'lucide-vue-next'
-import BaseDialog from '@/components/BaseDialog.vue'
+import { attachDialogClosedByFallback, closeTopLayerDialog } from '@/utils/modernWeb'
 import { api, type BingWallpaperItem, type OnlineWallpaperItem, type OnlineWallpaperSource } from '@/api/client'
 import {
   PORTAL_THEMES,
@@ -24,7 +24,7 @@ import {
   type WallpaperConfig,
   type WallpaperMode,
 } from '@/utils/portalNav'
-import { L } from '@/i18n'
+import { L, localePreference, setLocale, type LocalePreference } from '@/i18n'
 
 const props = withDefaults(
   defineProps<{
@@ -32,6 +32,7 @@ const props = withDefaults(
     initialTab?: 'theme' | 'wallpaper'
     prefs: PortalPrefs
     showClock: boolean
+    showGroupBar?: boolean
     translateProvider?: TranslateProviderId
     densityHint: string
     wallpaper: WallpaperConfig
@@ -39,6 +40,7 @@ const props = withDefaults(
   }>(),
   {
     initialTab: 'theme',
+    showGroupBar: true,
     translateProvider: 'bing',
   }
 )
@@ -51,12 +53,56 @@ const emit = defineEmits<{
   (e: 'update:enableLiveIframe', val: boolean): void
   (e: 'update:surfaceOpacity', val: number): void
   (e: 'update:showClock', val: boolean): void
+  (e: 'update:showGroupBar', val: boolean): void
   (e: 'update:translateProvider', val: TranslateProviderId): void
   (e: 'update:wallpaper', next: WallpaperConfig): void
   (e: 'bing-updated', items: BingWallpaperItem[]): void
   (e: 'upload-local', file: File): void
   (e: 'clear-local'): void
 }>()
+
+const dialogEl = ref<HTMLDialogElement | null>(null)
+const titleId = `appearance-drawer-title-${useId()}`
+let cleanupFallback: (() => void) | null = null
+
+async function syncOpenState(shouldOpen: boolean) {
+  const el = dialogEl.value
+  if (!el) return
+  if (shouldOpen) {
+    el.removeAttribute('data-closing')
+    if (!el.open) {
+      el.showModal()
+    }
+  } else if (el.open) {
+    await closeTopLayerDialog(el)
+  }
+}
+
+function handleCancel(e: Event) {
+  e.preventDefault()
+  void closeTopLayerDialog(dialogEl.value)
+}
+
+function handleClose() {
+  const el = dialogEl.value
+  if (el) {
+    el.removeAttribute('data-closing')
+    el.returnValue = ''
+  }
+  if (props.open) {
+    emit('close')
+  }
+}
+
+function requestClose() {
+  void closeTopLayerDialog(dialogEl.value)
+}
+
+const languageOptions = computed<{ key: LocalePreference; label: string }[]>(() => [
+  { key: 'auto', label: L('跟随浏览器', 'Auto') },
+  { key: 'zh-CN', label: '简体中文' },
+  { key: 'en-US', label: 'English' },
+])
 
 const mainTab = ref<'theme' | 'wallpaper'>(props.initialTab)
 const wpSourceTab = ref<WallpaperMode>(props.wallpaper.mode)
@@ -395,526 +441,610 @@ function handleFileChange(e: Event) {
   emit('upload-local', file)
 }
 
+watch(
+  () => props.open,
+  (val) => {
+    void syncOpenState(val)
+  }
+)
+
 onMounted(() => {
-  if (props.open && bingItems.value.length === 0) {
-    void fetchBingList(false)
+  const el = dialogEl.value
+  if (el) {
+    cleanupFallback = attachDialogClosedByFallback(
+      el,
+      () => true,
+      () => void closeTopLayerDialog(el)
+    )
+  }
+  if (props.open) {
+    void syncOpenState(true)
+    if (bingItems.value.length === 0) {
+      void fetchBingList(false)
+    }
   }
 })
 
 onUnmounted(() => {
   clearRefreshHintTimer()
+  cleanupFallback?.()
+  if (dialogEl.value?.open) {
+    dialogEl.value.close()
+  }
 })
 </script>
 
 <template>
-  <BaseDialog
-    :open="open"
-    :title="L('外观与视觉定制', 'Appearance & Visuals')"
-    :subtitle="L('统一配置门户主题、卡片布局与背景壁纸', 'Customize portal theme, card layout, and background wallpaper')"
-    max-width-class="max-w-2xl"
-    @close="emit('close')"
+  <dialog
+    ref="dialogEl"
+    class="mwg-drawer"
+    :aria-labelledby="titleId"
+    closedby="any"
+    @cancel="handleCancel"
+    @close="handleClose"
   >
-    <template #icon>
+    <div class="flex h-full w-full flex-col p-2 sm:p-3">
       <div
-        class="flex h-9 w-9 items-center justify-center rounded-xl border"
-        style="background-color: var(--brand-accent-soft); border-color: var(--brand-accent-border); color: var(--brand-accent);"
+        class="flex h-full w-full flex-col overflow-hidden rounded-2xl border backdrop-blur-2xl shadow-[0_24px_70px_-15px_rgba(0,0,0,0.65)]"
+        style="background-color: color-mix(in oklab, var(--hl-dialog-bg), transparent 8%); border-color: var(--hl-dialog-border); color: var(--hl-text);"
       >
-        <Palette class="h-5 w-5" aria-hidden="true" />
-      </div>
-    </template>
-
-    <div class="p-6 space-y-5">
-      <!-- 顶部主分段切换：主题与布局 / 背景壁纸 -->
-      <div role="tablist" :aria-label="L('外观设置分类', 'Appearance sections')" class="hl-segmented grid grid-cols-2 w-full">
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="mainTab === 'theme'"
-          @click="mainTab = 'theme'"
-          class="flex items-center justify-center gap-2 rounded-[10px] px-4 py-2 text-[13px] font-medium transition-[background-color,color,box-shadow] duration-150 cursor-pointer"
-          :style="mainTab === 'theme'
-            ? { backgroundColor: 'var(--hl-surface)', color: 'var(--hl-text)', boxShadow: '0 1px 3px rgba(0,0,0,0.18)' }
-            : { color: 'var(--hl-text-secondary)' }"
+        <div
+          class="flex items-center justify-between gap-3 border-b px-4 py-3.5"
+          style="border-color: var(--hl-border); background-color: var(--hl-dialog-header-bg);"
         >
-          <Palette class="h-4 w-4" aria-hidden="true" />
-          <span>{{ L('主题与布局', 'Theme & Layout') }}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="mainTab === 'wallpaper'"
-          @click="mainTab = 'wallpaper'"
-          class="flex items-center justify-center gap-2 rounded-[10px] px-4 py-2 text-[13px] font-medium transition-[background-color,color,box-shadow] duration-150 cursor-pointer"
-          :style="mainTab === 'wallpaper'
-            ? { backgroundColor: 'var(--hl-surface)', color: 'var(--hl-text)', boxShadow: '0 1px 3px rgba(0,0,0,0.18)' }
-            : { color: 'var(--hl-text-secondary)' }"
-        >
-          <ImageIcon class="h-4 w-4" aria-hidden="true" />
-          <span>{{ L('背景壁纸', 'Wallpaper') }}</span>
-        </button>
-      </div>
-
-      <!-- Tab 1: 主题与布局 -->
-      <div v-if="mainTab === 'theme'" class="space-y-5">
-        <div>
-          <div class="mb-2.5 text-[13px] font-semibold" style="color: var(--hl-text);">{{ L('主题风格', 'Theme Style') }}</div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <button
-              v-for="t in PORTAL_THEMES"
-              :key="t.id"
-              type="button"
-              :aria-pressed="prefs.theme === t.id"
-              @click="emit('update:theme', t.id)"
-              class="min-w-0 overflow-hidden flex items-center justify-between gap-2.5 rounded-xl border p-3 text-left transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer"
-              :style="prefs.theme === t.id
-                ? { borderColor: 'var(--brand-accent)', backgroundColor: 'var(--brand-accent-soft)', color: 'var(--hl-text)' }
-                : { borderColor: 'var(--hl-border)', backgroundColor: 'var(--hl-surface-2)', color: 'var(--hl-text)' }"
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div
+              class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border"
+              style="background-color: var(--brand-accent-soft); border-color: var(--brand-accent-border); color: var(--brand-accent);"
             >
-              <div class="flex items-center gap-3 min-w-0 flex-1">
-                <span
-                  class="h-7 w-7 shrink-0 rounded-full border border-white/20 shadow-inner"
-                  :style="{ background: `linear-gradient(135deg, ${t.swatch[0]} 0%, ${t.swatch[1]} 52%, ${t.swatch[2]} 100%)` }"
-                />
-                <div class="min-w-0 flex-1">
-                  <div class="truncate text-[13px] font-semibold">{{ getThemeLabel(t) }}</div>
-                  <div class="truncate text-xs" style="color: var(--hl-text-secondary);">{{ getThemeSubtitle(t) }}</div>
-                </div>
-              </div>
-              <Check
-                v-if="prefs.theme === t.id"
-                class="h-4 w-4 shrink-0"
-                style="color: var(--brand-accent);"
-                aria-hidden="true"
-              />
+              <Palette class="h-4 w-4" aria-hidden="true" />
+            </div>
+            <div class="min-w-0">
+              <h1 :id="titleId" class="truncate text-sm font-semibold tracking-tight" style="color: var(--hl-text);">
+                {{ L('外观与偏好', 'Appearance & Preferences') }}
+              </h1>
+              <p class="truncate text-xs leading-snug" style="color: var(--hl-text-secondary);">
+                {{ L('实时预览主题、布局、壁纸与语言', 'Live preview theme, layout, wallpaper & language') }}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            :aria-label="L('关闭抽屉', 'Close drawer')"
+            @click="requestClose"
+            class="shrink-0 rounded-xl p-1.5 transition-[background-color,color] duration-150 hover:bg-white/10 cursor-pointer"
+            style="color: var(--hl-text-secondary);"
+          >
+            <X class="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div class="mwg-scroller flex-1 overflow-y-auto p-4 space-y-4">
+          <!-- 顶部主分段切换：主题与布局 / 背景壁纸 -->
+          <div role="tablist" :aria-label="L('外观设置分类', 'Appearance sections')" class="hl-segmented grid grid-cols-2 w-full">
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="mainTab === 'theme'"
+              @click="mainTab = 'theme'"
+              class="flex items-center justify-center gap-2 rounded-[10px] px-3 py-1.5 text-[13px] font-medium transition-[background-color,color,box-shadow] duration-150 cursor-pointer"
+              :style="mainTab === 'theme'
+                ? { backgroundColor: 'var(--hl-surface)', color: 'var(--hl-text)', boxShadow: '0 1px 3px rgba(0,0,0,0.18)' }
+                : { color: 'var(--hl-text-secondary)' }"
+            >
+              <Palette class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{{ L('主题与偏好', 'Theme & Prefs') }}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="mainTab === 'wallpaper'"
+              @click="mainTab = 'wallpaper'"
+              class="flex items-center justify-center gap-2 rounded-[10px] px-3 py-1.5 text-[13px] font-medium transition-[background-color,color,box-shadow] duration-150 cursor-pointer"
+              :style="mainTab === 'wallpaper'
+                ? { backgroundColor: 'var(--hl-surface)', color: 'var(--hl-text)', boxShadow: '0 1px 3px rgba(0,0,0,0.18)' }
+                : { color: 'var(--hl-text-secondary)' }"
+            >
+              <ImageIcon class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{{ L('背景壁纸', 'Wallpaper') }}</span>
             </button>
           </div>
-        </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <div class="mb-2 text-[13px] font-semibold" style="color: var(--hl-text);">{{ L('卡片显示样式', 'Card Style') }}</div>
-            <div class="hl-segmented grid grid-cols-3 w-full">
-              <button
-                v-for="vm in viewModeOptions"
-                :key="vm.key"
-                type="button"
-                :aria-pressed="prefs.viewMode === vm.key"
-                @click="emit('update:viewMode', vm.key)"
-                class="flex items-center justify-center gap-1.5 rounded-[9px] py-2 text-xs font-medium transition-[background-color,color] duration-150 cursor-pointer"
-                :style="prefs.viewMode === vm.key
-                  ? { backgroundColor: 'var(--hl-surface)', color: 'var(--hl-text)', boxShadow: '0 1px 2px rgba(0,0,0,0.16)' }
-                  : { color: 'var(--hl-text-secondary)' }"
-              >
-                <component :is="vm.icon" class="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{{ vm.label }}</span>
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <div class="mb-2 flex items-center justify-between gap-2 text-[13px]">
-              <span class="font-semibold" style="color: var(--hl-text);">{{ L('每行列数', 'Columns') }}</span>
-              <span class="text-xs font-medium" style="color: var(--brand-accent);">{{ densityHint }}</span>
-            </div>
-            <div class="hl-segmented grid grid-cols-6 w-full">
-              <button
-                v-for="col in columnOptions"
-                :key="col.value"
-                type="button"
-                :aria-pressed="prefs.columns === col.value"
-                @click="emit('update:columns', col.value)"
-                class="rounded-[9px] py-2 text-xs font-medium tabular-nums transition-[background-color,color] duration-150 cursor-pointer"
-                :style="prefs.columns === col.value
-                  ? { backgroundColor: 'var(--hl-surface)', color: 'var(--hl-text)', boxShadow: '0 1px 2px rgba(0,0,0,0.16)' }
-                  : { color: 'var(--hl-text-secondary)' }"
-              >
-                {{ col.label }}
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div class="hl-card-subtle p-4 space-y-3">
-          <div class="flex items-center justify-between gap-2 text-[13px]">
-            <label for="appearance-surface-opacity" class="font-semibold" style="color: var(--hl-text);">
-              {{ L('卡片与控件不透明度', 'Card & Surface Opacity') }}
-            </label>
-            <div class="flex items-center gap-1.5">
-              <button
-                v-for="preset in opacityPresets"
-                :key="preset.value"
-                type="button"
-                @click="emit('update:surfaceOpacity', preset.value)"
-                class="rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer"
-                :style="Math.abs(prefs.surfaceOpacity - preset.value) <= 3
-                  ? { borderColor: 'var(--brand-accent)', backgroundColor: 'var(--brand-accent-soft)', color: 'var(--brand-accent)' }
-                  : { borderColor: 'var(--hl-border)', color: 'var(--hl-text-secondary)' }"
-              >
-                {{ preset.label }}
-              </button>
-              <span class="ml-1 font-mono text-xs font-medium tabular-nums" style="color: var(--brand-accent);">
-                {{ prefs.surfaceOpacity }}%
-              </span>
-            </div>
-          </div>
-          <input
-            id="appearance-surface-opacity"
-            type="range"
-            min="15"
-            max="100"
-            step="1"
-            :value="prefs.surfaceOpacity"
-            @input="emit('update:surfaceOpacity', Number(($event.target as HTMLInputElement).value))"
-            class="w-full"
-          />
-          <p class="text-xs" style="color: var(--hl-text-muted);">
-            {{ L('调低数值可透出更多背景壁纸；调高数值可提升卡片与文字对比度。', 'Lower values reveal more wallpaper; higher values improve card and text contrast.') }}
-          </p>
-        </div>
-
-        <div class="space-y-2.5 pt-1">
-          <label class="hl-choice-card items-center justify-between">
-            <span class="text-[13px] font-medium" style="color: var(--hl-text);">{{ L('显示顶部时间与日期', 'Show clock & date') }}</span>
-            <input
-              :checked="showClock"
-              type="checkbox"
-              class="h-4 w-4 rounded"
-              @change="emit('update:showClock', ($event.target as HTMLInputElement).checked)"
-            />
-          </label>
-
-          <label v-if="prefs.viewMode === 'preview'" class="hl-choice-card items-center justify-between">
-            <span class="text-[13px] font-medium" style="color: var(--hl-text);">{{ L('允许实时网页嵌入 (iframe)', 'Allow live iframe previews') }}</span>
-            <input
-              :checked="prefs.enableLiveIframe"
-              type="checkbox"
-              class="h-4 w-4 rounded"
-              @change="emit('update:enableLiveIframe', ($event.target as HTMLInputElement).checked)"
-            />
-          </label>
-
-          <div class="pt-1">
-            <label for="appearance-translate-provider" class="mb-2 block text-[13px] font-semibold" style="color: var(--hl-text);">
-              {{ L('搜索快捷翻译服务', 'Quick Search Translator') }}
-            </label>
-            <select
-              id="appearance-translate-provider"
-              :value="translateProvider"
-              @change="emit('update:translateProvider', ($event.target as HTMLSelectElement).value as TranslateProviderId)"
-              class="hl-select"
-            >
-              <option v-for="tp in BUILTIN_TRANSLATE_PROVIDERS" :key="tp.id" :value="tp.id">
-                {{ L(tp.nameZh, tp.nameEn) }}
-              </option>
-            </select>
-          </div>
-        </div>
-      </div>
-
-      <!-- Tab 2: 背景壁纸 -->
-      <div v-else class="space-y-5">
-        <div role="tablist" :aria-label="L('壁纸来源', 'Wallpaper source')" class="hl-segmented grid grid-cols-2 sm:grid-cols-4 w-full">
-          <button
-            v-for="tab in wpTabs"
-            :key="tab.key"
-            type="button"
-            role="tab"
-            :aria-selected="tab.key === 'url' ? isCustomOrLocalTab : (tab.key === 'bing' ? isCuratedTab : wpSourceTab === tab.key)"
-            @click="tab.key === 'none' ? selectModeNone() : (wpSourceTab = tab.key)"
-            class="flex items-center justify-center gap-1.5 rounded-[10px] px-3 py-2 text-[13px] font-medium transition-[background-color,color] duration-150 cursor-pointer"
-            :style="(tab.key === 'url' ? isCustomOrLocalTab : (tab.key === 'bing' ? isCuratedTab : wpSourceTab === tab.key))
-              ? { backgroundColor: 'var(--hl-surface)', color: 'var(--hl-text)', boxShadow: '0 1px 2px rgba(0,0,0,0.16)' }
-              : { color: 'var(--hl-text-secondary)' }"
-          >
-            <component :is="tab.icon" class="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{{ tab.label }}</span>
-          </button>
-        </div>
-
-        <!-- 主题默认 -->
-        <div v-if="wpSourceTab === 'none'" class="hl-card-subtle p-7 text-center space-y-2">
-          <Sparkles class="mx-auto h-8 w-8" style="color: var(--brand-accent);" aria-hidden="true" />
-          <h3 class="text-sm font-semibold" style="color: var(--hl-text);">{{ L('已启用主题原生渐变背景', 'Theme Native Gradient Enabled') }}</h3>
-          <p class="mx-auto max-w-md text-[13px]" style="color: var(--hl-text-secondary);">
-            {{ L('当前使用「主题与布局」中选中的背景风格，零额外图片加载开销。您也可以切换到上方其他选项卡启用高清壁纸。', 'Using the gradient style from "Theme & Layout" with zero extra image overhead. You can switch tabs above to enable wallpapers.') }}
-          </p>
-        </div>
-
-        <!-- 每日与精选壁纸（必应每日 / Wallhaven / Unsplash） -->
-        <div v-else-if="isCuratedTab" class="space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-1.5">
-              <button
-                v-for="src in curatedSourceTabs"
-                :key="src.key"
-                type="button"
-                @click="selectCuratedSource(src.key)"
-                class="rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer"
-                :style="curatedSource === src.key
-                  ? { borderColor: 'var(--brand-accent)', backgroundColor: 'var(--brand-accent-soft)', color: 'var(--brand-accent)' }
-                  : { borderColor: 'var(--hl-border)', color: 'var(--hl-text-secondary)' }"
-              >
-                {{ src.label }}
-              </button>
-            </div>
-            <div class="flex items-center gap-2.5">
-              <span
-                v-if="bingRefreshHint"
-                aria-live="polite"
-                :class="['text-xs font-medium', bingRefreshIsError ? 'text-amber-400' : 'text-emerald-400']"
-              >
-                {{ bingRefreshHint }}
-              </span>
-              <button
-                type="button"
-                :disabled="isCurrentCuratedLoading"
-                @click="handleCuratedRefresh"
-                class="inline-flex items-center gap-1.5 text-[13px] font-medium hover:underline cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-                style="color: var(--brand-accent);"
-              >
-                <RefreshCw :class="['h-3.5 w-3.5', isCurrentCuratedLoading ? 'animate-spin' : '']" aria-hidden="true" />
-                <span>{{ isCurrentCuratedLoading ? L('刷新中...', 'Refreshing...') : L('换一批', 'Next Batch') }}</span>
-              </button>
-            </div>
-          </div>
-
-          <p class="text-xs" style="color: var(--hl-text-muted);">{{ currentCuratedHint }}</p>
-
-          <!-- 子来源 1: Bing 每日一图（近 15 天分 2 批） -->
-          <template v-if="curatedSource === 'bing'">
-            <div v-if="bingLoading && bingItems.length === 0" class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div v-for="i in 4" :key="i" class="h-24 animate-pulse rounded-xl" style="background-color: var(--hl-surface-2);" />
-            </div>
-
-            <div v-else-if="bingOffline || bingItems.length === 0" class="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 flex items-start gap-2.5 text-[13px]" style="color: var(--hl-text);">
-              <AlertCircle class="h-4 w-4 shrink-0 mt-0.5 text-amber-400" aria-hidden="true" />
-              <div>
-                <p class="font-medium">{{ L('当前无法连接到必应壁纸服务', 'Unable to reach Bing Wallpaper service') }}</p>
-                <p class="mt-1 text-xs" style="color: var(--hl-text-secondary);">{{ L('如果服务器处于纯离线局域网环境，您可以改用「内置精选」离线壁纸或「自定义与本地」上传本地图片。', 'If the server is offline, try the "Built-in" presets or upload a local image under "Custom & Local".') }}</p>
-              </div>
-            </div>
-
-            <div v-else class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <button
-                v-for="item in visibleBingItems"
-                :key="item.idx"
-                type="button"
-                @click="selectBing(item.idx)"
-                class="group relative overflow-hidden rounded-xl border text-left transition-[border-color,box-shadow] duration-150 cursor-pointer"
-                :style="wallpaper.mode === 'bing' && wallpaper.bingIdx === item.idx
-                  ? { borderColor: 'var(--brand-accent)', boxShadow: '0 0 0 2px var(--brand-accent-soft)' }
-                  : { borderColor: 'var(--hl-border)' }"
-              >
-                <div class="relative aspect-video w-full overflow-hidden" style="background-color: var(--hl-bg);">
-                  <img
-                    :src="item.image_url"
-                    :alt="item.title"
-                    loading="lazy"
-                    fetchpriority="low"
-                    class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                  />
-                  <span
-                    v-if="wallpaper.mode === 'bing' && wallpaper.bingIdx === item.idx"
-                    class="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full text-white shadow"
-                    style="background-color: var(--brand-accent);"
-                  >
-                    <Check class="h-3 w-3" aria-hidden="true" />
-                  </span>
-                </div>
-                <div class="px-2.5 py-2" style="background-color: var(--hl-surface-2);">
-                  <div class="truncate text-xs font-medium" style="color: var(--hl-text);">{{ item.title }}</div>
-                  <div class="text-[11px] tabular-nums" style="color: var(--hl-text-muted);">{{ item.idx === 0 ? (item.startdate ? `${L('今日', 'Today')} (${item.startdate})` : L('今日', 'Today')) : item.startdate }}</div>
-                </div>
-              </button>
-            </div>
-          </template>
-
-          <!-- 子来源 2/3: Wallhaven 精选 / Unsplash 摄影 -->
-          <template v-else>
-            <div v-if="onlineLoading[curatedSource] && onlineItems[curatedSource].length === 0" class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div v-for="i in 4" :key="i" class="h-24 animate-pulse rounded-xl" style="background-color: var(--hl-surface-2);" />
-            </div>
-
-            <div v-else-if="onlineOffline[curatedSource] || onlineItems[curatedSource].length === 0" class="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 flex items-start gap-2.5 text-[13px]" style="color: var(--hl-text);">
-              <AlertCircle class="h-4 w-4 shrink-0 mt-0.5 text-amber-400" aria-hidden="true" />
-              <div>
-                <p class="font-medium">{{ L('暂时无法加载该在线壁纸源', 'Unable to load this wallpaper source') }}</p>
-                <p class="mt-1 text-xs" style="color: var(--hl-text-secondary);">{{ L('请检查服务器外网连通性，或切换至「必应每日」「内置精选」壁纸。', 'Check server network access or switch to "Bing Daily" or "Built-in" wallpapers.') }}</p>
-              </div>
-            </div>
-
-            <div v-else class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <button
-                v-for="item in onlineItems[curatedSource]"
-                :key="item.id"
-                type="button"
-                @click="selectOnlineWallpaper(item)"
-                class="group relative overflow-hidden rounded-xl border text-left transition-[border-color,box-shadow] duration-150 cursor-pointer"
-                :style="wallpaper.mode === 'online' && wallpaper.onlineUrl === item.image_url
-                  ? { borderColor: 'var(--brand-accent)', boxShadow: '0 0 0 2px var(--brand-accent-soft)' }
-                  : { borderColor: 'var(--hl-border)' }"
-              >
-                <div class="relative aspect-video w-full overflow-hidden" style="background-color: var(--hl-bg);">
-                  <img
-                    :src="item.thumb_url"
-                    :alt="item.title"
-                    loading="lazy"
-                    fetchpriority="low"
-                    class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                  />
-                  <span
-                    v-if="wallpaper.mode === 'online' && wallpaper.onlineUrl === item.image_url"
-                    class="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full text-white shadow"
-                    style="background-color: var(--brand-accent);"
-                  >
-                    <Check class="h-3 w-3" aria-hidden="true" />
-                  </span>
-                </div>
-                <div class="px-2.5 py-2" style="background-color: var(--hl-surface-2);">
-                  <div class="truncate text-xs font-medium" style="color: var(--hl-text);">{{ item.title }}</div>
-                  <div class="text-[11px] tabular-nums" style="color: var(--hl-text-muted);">{{ item.subtitle }}</div>
-                </div>
-              </button>
-            </div>
-          </template>
-        </div>
-
-        <!-- 内置精选 -->
-        <div v-else-if="wpSourceTab === 'preset'" class="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          <button
-            v-for="preset in BUILTIN_WALLPAPERS"
-            :key="preset.id"
-            type="button"
-            @click="selectPreset(preset.id)"
-            class="group relative overflow-hidden rounded-xl border text-left transition-[border-color,box-shadow] duration-150 cursor-pointer"
-            :style="wallpaper.mode === 'preset' && wallpaper.presetId === preset.id
-              ? { borderColor: 'var(--brand-accent)', boxShadow: '0 0 0 2px var(--brand-accent-soft)' }
-              : { borderColor: 'var(--hl-border)' }"
-          >
-            <div class="relative aspect-video w-full overflow-hidden" style="background-color: var(--hl-bg);">
-              <img
-                :src="preset.dataUrl"
-                :alt="getWallpaperName(preset)"
-                loading="lazy"
-                fetchpriority="low"
-                class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-              />
-              <span
-                v-if="wallpaper.mode === 'preset' && wallpaper.presetId === preset.id"
-                class="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full text-white shadow"
-                style="background-color: var(--brand-accent);"
-              >
-                <Check class="h-3 w-3" aria-hidden="true" />
-              </span>
-            </div>
-            <div class="px-3 py-2" style="background-color: var(--hl-surface-2);">
-              <div class="text-[13px] font-medium" style="color: var(--hl-text);">{{ getWallpaperName(preset) }}</div>
-              <div class="truncate text-xs" style="color: var(--hl-text-muted);">{{ getWallpaperSubtitle(preset) }}</div>
-            </div>
-          </button>
-        </div>
-
-        <!-- 自定义网络 URL 与本地图片上传 -->
-        <div v-else class="space-y-4">
-          <div class="hl-card-subtle p-4 space-y-2.5">
-            <label for="wallpaper-custom-url" class="hl-label mb-0">
-              {{ L('网络图片直链 (URL)', 'Image URL') }}
-            </label>
-            <div class="flex flex-col sm:flex-row gap-2">
-              <input
-                id="wallpaper-custom-url"
-                v-model="customUrlInput"
-                type="url"
-                placeholder="https://example.com/wallpaper.jpg"
-                class="hl-input flex-1"
-                @keydown.enter.prevent="applyCustomUrl"
-              />
-              <button type="button" @click="applyCustomUrl" class="hl-btn hl-btn-primary shrink-0">
-                {{ L('应用网络壁纸', 'Apply URL') }}
-              </button>
-            </div>
-            <p v-if="urlError" class="text-[13px] text-rose-400">{{ urlError }}</p>
-          </div>
-
-          <div class="hl-card-subtle p-4 space-y-3">
+          <!-- Tab 1: 主题与偏好 -->
+          <div v-if="mainTab === 'theme'" class="space-y-4">
             <div>
-              <div class="text-[13px] font-semibold" style="color: var(--hl-text);">{{ L('本地上传壁纸', 'Local Wallpaper Upload') }}</div>
-              <div class="mt-0.5 text-xs" style="color: var(--hl-text-muted);">{{ L('图片仅保存在当前浏览器 IndexedDB 本地存储中，支持高清大图（≤ 15MB）', 'Stored locally in browser IndexedDB (max 15MB)') }}</div>
+              <div class="mb-2 text-[13px] font-semibold" style="color: var(--hl-text);">{{ L('主题风格', 'Theme Style') }}</div>
+              <div class="grid grid-cols-2 gap-2">
+                <button
+                  v-for="t in PORTAL_THEMES"
+                  :key="t.id"
+                  type="button"
+                  :aria-pressed="prefs.theme === t.id"
+                  @click="emit('update:theme', t.id)"
+                  class="min-w-0 overflow-hidden flex items-center justify-between gap-2 rounded-xl border p-2.5 text-left transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer"
+                  :style="prefs.theme === t.id
+                    ? { borderColor: 'var(--brand-accent)', backgroundColor: 'var(--brand-accent-soft)', color: 'var(--hl-text)' }
+                    : { borderColor: 'var(--hl-border)', backgroundColor: 'var(--hl-surface-2)', color: 'var(--hl-text)' }"
+                >
+                  <div class="flex items-center gap-2 min-w-0 flex-1">
+                    <span
+                      class="h-6 w-6 shrink-0 rounded-full border border-white/20 shadow-inner"
+                      :style="{ background: `linear-gradient(135deg, ${t.swatch[0]} 0%, ${t.swatch[1]} 52%, ${t.swatch[2]} 100%)` }"
+                    />
+                    <div class="min-w-0 flex-1">
+                      <div class="truncate text-xs font-semibold">{{ getThemeLabel(t) }}</div>
+                      <div class="truncate text-[11px]" style="color: var(--hl-text-secondary);">{{ getThemeSubtitle(t) }}</div>
+                    </div>
+                  </div>
+                  <Check
+                    v-if="prefs.theme === t.id"
+                    class="h-3.5 w-3.5 shrink-0"
+                    style="color: var(--brand-accent);"
+                    aria-hidden="true"
+                  />
+                </button>
+              </div>
+            </div>
+
+            <div class="space-y-3.5">
+              <div>
+                <div class="mb-1.5 text-[13px] font-semibold" style="color: var(--hl-text);">{{ L('卡片显示样式', 'Card Style') }}</div>
+                <div class="hl-segmented grid grid-cols-3 w-full">
+                  <button
+                    v-for="vm in viewModeOptions"
+                    :key="vm.key"
+                    type="button"
+                    :aria-pressed="prefs.viewMode === vm.key"
+                    @click="emit('update:viewMode', vm.key)"
+                    class="flex items-center justify-center gap-1.5 rounded-[9px] py-1.5 text-xs font-medium transition-[background-color,color] duration-150 cursor-pointer"
+                    :style="prefs.viewMode === vm.key
+                      ? { backgroundColor: 'var(--hl-surface)', color: 'var(--hl-text)', boxShadow: '0 1px 2px rgba(0,0,0,0.16)' }
+                      : { color: 'var(--hl-text-secondary)' }"
+                  >
+                    <component :is="vm.icon" class="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{{ vm.label }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div class="mb-1.5 flex items-center justify-between gap-2 text-[13px]">
+                  <span class="font-semibold" style="color: var(--hl-text);">{{ L('每行列数', 'Columns') }}</span>
+                  <span class="text-xs font-medium" style="color: var(--brand-accent);">{{ densityHint }}</span>
+                </div>
+                <div class="hl-segmented grid grid-cols-6 w-full">
+                  <button
+                    v-for="col in columnOptions"
+                    :key="col.value"
+                    type="button"
+                    :aria-pressed="prefs.columns === col.value"
+                    @click="emit('update:columns', col.value)"
+                    class="rounded-[9px] py-1.5 text-xs font-medium tabular-nums transition-[background-color,color] duration-150 cursor-pointer"
+                    :style="prefs.columns === col.value
+                      ? { backgroundColor: 'var(--hl-surface)', color: 'var(--hl-text)', boxShadow: '0 1px 2px rgba(0,0,0,0.16)' }
+                      : { color: 'var(--hl-text-secondary)' }"
+                  >
+                    {{ col.label }}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="hl-card-subtle p-3.5 space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                <label for="appearance-surface-opacity" class="font-semibold" style="color: var(--hl-text);">
+                  {{ L('表面不透明度', 'Surface Opacity') }}
+                </label>
+                <div class="flex items-center gap-1">
+                  <button
+                    v-for="preset in opacityPresets"
+                    :key="preset.value"
+                    type="button"
+                    @click="emit('update:surfaceOpacity', preset.value)"
+                    class="rounded-md border px-1.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer"
+                    :style="Math.abs(prefs.surfaceOpacity - preset.value) <= 3
+                      ? { borderColor: 'var(--brand-accent)', backgroundColor: 'var(--brand-accent-soft)', color: 'var(--brand-accent)' }
+                      : { borderColor: 'var(--hl-border)', color: 'var(--hl-text-secondary)' }"
+                  >
+                    {{ preset.label }}
+                  </button>
+                  <span class="ml-1 font-mono text-xs font-medium tabular-nums" style="color: var(--brand-accent);">
+                    {{ prefs.surfaceOpacity }}%
+                  </span>
+                </div>
+              </div>
               <input
-                ref="fileInputEl"
-                type="file"
-                accept="image/*"
-                class="hidden"
-                @change="handleFileChange"
+                id="appearance-surface-opacity"
+                type="range"
+                min="15"
+                max="100"
+                step="1"
+                :value="prefs.surfaceOpacity"
+                @input="emit('update:surfaceOpacity', Number(($event.target as HTMLInputElement).value))"
+                class="w-full"
               />
+              <p class="text-[11px] leading-relaxed" style="color: var(--hl-text-muted);">
+                {{ L('调低数值可透出更多背景壁纸；调高数值可提升卡片与文字对比度。', 'Lower values reveal more wallpaper; higher values improve card and text contrast.') }}
+              </p>
             </div>
 
-            <div class="flex flex-wrap items-center gap-2">
-              <button type="button" @click="triggerLocalFilePick" class="hl-btn hl-btn-secondary">
-                <Upload class="h-4 w-4" style="color: var(--brand-accent);" aria-hidden="true" />
-                <span>{{ localBlobUrl ? L('更换本地图片', 'Replace Local Image') : L('选择本地图片', 'Choose Local Image') }}</span>
-              </button>
+            <div class="space-y-2.5">
+              <label class="hl-choice-card items-center justify-between">
+                <span class="text-[13px] font-medium" style="color: var(--hl-text);">{{ L('显示顶部时间与日期', 'Show clock & date') }}</span>
+                <input
+                  :checked="showClock"
+                  type="checkbox"
+                  class="h-4 w-4 rounded"
+                  @change="emit('update:showClock', ($event.target as HTMLInputElement).checked)"
+                />
+              </label>
 
+              <label class="hl-choice-card items-center justify-between">
+                <span class="text-[13px] font-medium" style="color: var(--hl-text);">{{ L('显示分组标签栏', 'Show group filter bar') }}</span>
+                <input
+                  :checked="showGroupBar"
+                  type="checkbox"
+                  class="h-4 w-4 rounded"
+                  @change="emit('update:showGroupBar', ($event.target as HTMLInputElement).checked)"
+                />
+              </label>
+
+              <label v-if="prefs.viewMode === 'preview'" class="hl-choice-card items-center justify-between">
+                <span class="text-[13px] font-medium" style="color: var(--hl-text);">{{ L('允许实时网页嵌入 (iframe)', 'Allow live iframe previews') }}</span>
+                <input
+                  :checked="prefs.enableLiveIframe"
+                  type="checkbox"
+                  class="h-4 w-4 rounded"
+                  @change="emit('update:enableLiveIframe', ($event.target as HTMLInputElement).checked)"
+                />
+              </label>
+
+              <div>
+                <label for="appearance-translate-provider" class="mb-1.5 block text-[13px] font-semibold" style="color: var(--hl-text);">
+                  {{ L('搜索快捷翻译服务', 'Quick Search Translator') }}
+                </label>
+                <select
+                  id="appearance-translate-provider"
+                  :value="translateProvider"
+                  @change="emit('update:translateProvider', ($event.target as HTMLSelectElement).value as TranslateProviderId)"
+                  class="hl-select"
+                >
+                  <option v-for="tp in BUILTIN_TRANSLATE_PROVIDERS" :key="tp.id" :value="tp.id">
+                    {{ L(tp.nameZh, tp.nameEn) }}
+                  </option>
+                </select>
+              </div>
+
+              <div>
+                <div class="mb-1.5 flex items-center gap-1.5 text-[13px] font-semibold" style="color: var(--hl-text);">
+                  <Languages class="h-3.5 w-3.5" style="color: var(--brand-accent);" aria-hidden="true" />
+                  <span>{{ L('界面语言', 'Interface Language') }}</span>
+                </div>
+                <div role="group" :aria-label="L('界面语言', 'Interface Language')" class="hl-segmented grid grid-cols-3 w-full">
+                  <button
+                    v-for="lang in languageOptions"
+                    :key="lang.key"
+                    type="button"
+                    :aria-pressed="localePreference === lang.key"
+                    @click="setLocale(lang.key)"
+                    class="rounded-[9px] py-1.5 text-xs font-medium transition-[background-color,color] duration-150 cursor-pointer"
+                    :style="localePreference === lang.key
+                      ? { backgroundColor: 'var(--hl-surface)', color: 'var(--hl-text)', boxShadow: '0 1px 2px rgba(0,0,0,0.16)' }
+                      : { color: 'var(--hl-text-secondary)' }"
+                  >
+                    {{ lang.label }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: 背景壁纸 -->
+          <div v-else class="space-y-4">
+            <div role="tablist" :aria-label="L('壁纸来源', 'Wallpaper source')" class="hl-segmented grid grid-cols-2 gap-1 w-full">
               <button
-                v-if="localBlobUrl && wallpaper.mode !== 'local'"
+                v-for="tab in wpTabs"
+                :key="tab.key"
                 type="button"
-                @click="patchWallpaper({ mode: 'local', hasLocalBlob: true })"
-                class="hl-btn border"
-                style="background-color: var(--brand-accent-soft); border-color: var(--brand-accent-border); color: var(--brand-accent);"
+                role="tab"
+                :aria-selected="tab.key === 'url' ? isCustomOrLocalTab : (tab.key === 'bing' ? isCuratedTab : wpSourceTab === tab.key)"
+                @click="tab.key === 'none' ? selectModeNone() : (wpSourceTab = tab.key)"
+                class="flex items-center justify-center gap-1.5 rounded-[10px] px-2.5 py-1.5 text-xs font-medium transition-[background-color,color] duration-150 cursor-pointer"
+                :style="(tab.key === 'url' ? isCustomOrLocalTab : (tab.key === 'bing' ? isCuratedTab : wpSourceTab === tab.key))
+                  ? { backgroundColor: 'var(--hl-surface)', color: 'var(--hl-text)', boxShadow: '0 1px 2px rgba(0,0,0,0.16)' }
+                  : { color: 'var(--hl-text-secondary)' }"
               >
-                <Check class="h-4 w-4" aria-hidden="true" />
-                <span>{{ L('使用已上传图片', 'Use Uploaded Image') }}</span>
-              </button>
-
-              <button v-if="localBlobUrl" type="button" @click="emit('clear-local')" class="hl-btn hl-btn-danger">
-                <Trash2 class="h-4 w-4" aria-hidden="true" />
-                <span>{{ L('清除本地图片', 'Clear Local Image') }}</span>
+                <component :is="tab.icon" class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{{ tab.label }}</span>
               </button>
             </div>
 
-            <div v-if="localBlobUrl" class="overflow-hidden rounded-xl border max-h-36" style="border-color: var(--hl-border);">
-              <img :src="localBlobUrl" :alt="L('已上传本地壁纸预览', 'Uploaded local wallpaper preview')" class="h-36 w-full object-cover" />
+            <!-- 主题默认 -->
+            <div v-if="wpSourceTab === 'none'" class="hl-card-subtle p-6 text-center space-y-2">
+              <Sparkles class="mx-auto h-7 w-7" style="color: var(--brand-accent);" aria-hidden="true" />
+              <h3 class="text-sm font-semibold" style="color: var(--hl-text);">{{ L('已启用主题原生渐变背景', 'Theme Native Gradient Enabled') }}</h3>
+              <p class="text-xs leading-relaxed" style="color: var(--hl-text-secondary);">
+                {{ L('当前使用「主题与偏好」中选中的背景风格，零额外图片加载开销。您也可以切换到上方其他选项卡启用高清壁纸。', 'Using the gradient style from "Theme & Prefs" with zero extra image overhead. Switch tabs above to enable wallpapers.') }}
+              </p>
             </div>
-            <p v-if="uploadError" class="text-[13px] text-rose-400">{{ uploadError }}</p>
-          </div>
-        </div>
 
-        <!-- 公共视觉调节（当启用壁纸时） -->
-        <div v-if="wallpaper.mode !== 'none'" class="hl-card-subtle p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <div class="mb-2 flex items-center justify-between text-[13px]">
-              <label for="wp-blur-range" style="color: var(--hl-text-secondary);">{{ L('背景模糊度', 'Backdrop Blur') }}</label>
-              <span class="font-mono tabular-nums font-medium" style="color: var(--brand-accent);">{{ wallpaper.blur }}px</span>
+            <!-- 每日与精选壁纸（必应每日 / Wallhaven / Unsplash） -->
+            <div v-else-if="isCuratedTab" class="space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button
+                    v-for="src in curatedSourceTabs"
+                    :key="src.key"
+                    type="button"
+                    @click="selectCuratedSource(src.key)"
+                    class="rounded-lg border px-2 py-1 text-xs font-medium transition-colors cursor-pointer"
+                    :style="curatedSource === src.key
+                      ? { borderColor: 'var(--brand-accent)', backgroundColor: 'var(--brand-accent-soft)', color: 'var(--brand-accent)' }
+                      : { borderColor: 'var(--hl-border)', color: 'var(--hl-text-secondary)' }"
+                  >
+                    {{ src.label }}
+                  </button>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span
+                    v-if="bingRefreshHint"
+                    aria-live="polite"
+                    :class="['text-xs font-medium', bingRefreshIsError ? 'text-amber-400' : 'text-emerald-400']"
+                  >
+                    {{ bingRefreshHint }}
+                  </span>
+                  <button
+                    type="button"
+                    :disabled="isCurrentCuratedLoading"
+                    @click="handleCuratedRefresh"
+                    class="inline-flex items-center gap-1 text-xs font-medium hover:underline cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                    style="color: var(--brand-accent);"
+                  >
+                    <RefreshCw :class="['h-3.5 w-3.5', isCurrentCuratedLoading ? 'animate-spin' : '']" aria-hidden="true" />
+                    <span>{{ isCurrentCuratedLoading ? L('刷新中...', 'Refreshing...') : L('换一批', 'Next Batch') }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <p class="text-[11px] leading-relaxed" style="color: var(--hl-text-muted);">{{ currentCuratedHint }}</p>
+
+              <!-- 子来源 1: Bing 每日一图 -->
+              <template v-if="curatedSource === 'bing'">
+                <div v-if="bingLoading && bingItems.length === 0" class="grid grid-cols-2 gap-2.5">
+                  <div v-for="i in 4" :key="i" class="h-20 animate-pulse rounded-xl" style="background-color: var(--hl-surface-2);" />
+                </div>
+
+                <div v-else-if="bingOffline || bingItems.length === 0" class="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3.5 flex items-start gap-2.5 text-xs" style="color: var(--hl-text);">
+                  <AlertCircle class="h-4 w-4 shrink-0 mt-0.5 text-amber-400" aria-hidden="true" />
+                  <div>
+                    <p class="font-medium">{{ L('当前无法连接到必应壁纸服务', 'Unable to reach Bing Wallpaper service') }}</p>
+                    <p class="mt-1 opacity-80">{{ L('如处于离线局域网，可改用「内置精选」或上传本地图片。', 'If offline, try "Built-in" presets or upload a local image.') }}</p>
+                  </div>
+                </div>
+
+                <div v-else class="grid grid-cols-2 gap-2.5">
+                  <button
+                    v-for="item in visibleBingItems"
+                    :key="item.idx"
+                    type="button"
+                    @click="selectBing(item.idx)"
+                    class="group relative overflow-hidden rounded-xl border text-left transition-[border-color,box-shadow] duration-150 cursor-pointer"
+                    :style="wallpaper.mode === 'bing' && wallpaper.bingIdx === item.idx
+                      ? { borderColor: 'var(--brand-accent)', boxShadow: '0 0 0 2px var(--brand-accent-soft)' }
+                      : { borderColor: 'var(--hl-border)' }"
+                  >
+                    <div class="relative aspect-video w-full overflow-hidden" style="background-color: var(--hl-bg);">
+                      <img
+                        :src="item.image_url"
+                        :alt="item.title"
+                        loading="lazy"
+                        fetchpriority="low"
+                        class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                      <span
+                        v-if="wallpaper.mode === 'bing' && wallpaper.bingIdx === item.idx"
+                        class="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full text-white shadow"
+                        style="background-color: var(--brand-accent);"
+                      >
+                        <Check class="h-3 w-3" aria-hidden="true" />
+                      </span>
+                    </div>
+                    <div class="px-2 py-1.5" style="background-color: var(--hl-surface-2);">
+                      <div class="truncate text-xs font-medium" style="color: var(--hl-text);">{{ item.title }}</div>
+                      <div class="text-[11px] tabular-nums" style="color: var(--hl-text-muted);">{{ item.idx === 0 ? (item.startdate ? `${L('今日', 'Today')} (${item.startdate})` : L('今日', 'Today')) : item.startdate }}</div>
+                    </div>
+                  </button>
+                </div>
+              </template>
+
+              <!-- 子来源 2/3: Wallhaven 精选 / Unsplash 摄影 -->
+              <template v-else>
+                <div v-if="onlineLoading[curatedSource] && onlineItems[curatedSource].length === 0" class="grid grid-cols-2 gap-2.5">
+                  <div v-for="i in 4" :key="i" class="h-20 animate-pulse rounded-xl" style="background-color: var(--hl-surface-2);" />
+                </div>
+
+                <div v-else-if="onlineOffline[curatedSource] || onlineItems[curatedSource].length === 0" class="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3.5 flex items-start gap-2.5 text-xs" style="color: var(--hl-text);">
+                  <AlertCircle class="h-4 w-4 shrink-0 mt-0.5 text-amber-400" aria-hidden="true" />
+                  <div>
+                    <p class="font-medium">{{ L('暂时无法加载该在线壁纸源', 'Unable to load this wallpaper source') }}</p>
+                    <p class="mt-1 opacity-80">{{ L('请检查服务器外网连通性，或切换至「必应每日」「内置精选」壁纸。', 'Check server network access or switch to "Bing Daily" or "Built-in" wallpapers.') }}</p>
+                  </div>
+                </div>
+
+                <div v-else class="grid grid-cols-2 gap-2.5">
+                  <button
+                    v-for="item in onlineItems[curatedSource]"
+                    :key="item.id"
+                    type="button"
+                    @click="selectOnlineWallpaper(item)"
+                    class="group relative overflow-hidden rounded-xl border text-left transition-[border-color,box-shadow] duration-150 cursor-pointer"
+                    :style="wallpaper.mode === 'online' && wallpaper.onlineUrl === item.image_url
+                      ? { borderColor: 'var(--brand-accent)', boxShadow: '0 0 0 2px var(--brand-accent-soft)' }
+                      : { borderColor: 'var(--hl-border)' }"
+                  >
+                    <div class="relative aspect-video w-full overflow-hidden" style="background-color: var(--hl-bg);">
+                      <img
+                        :src="item.thumb_url"
+                        :alt="item.title"
+                        loading="lazy"
+                        fetchpriority="low"
+                        class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                      <span
+                        v-if="wallpaper.mode === 'online' && wallpaper.onlineUrl === item.image_url"
+                        class="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full text-white shadow"
+                        style="background-color: var(--brand-accent);"
+                      >
+                        <Check class="h-3 w-3" aria-hidden="true" />
+                      </span>
+                    </div>
+                    <div class="px-2 py-1.5" style="background-color: var(--hl-surface-2);">
+                      <div class="truncate text-xs font-medium" style="color: var(--hl-text);">{{ item.title }}</div>
+                      <div class="text-[11px] tabular-nums" style="color: var(--hl-text-muted);">{{ item.subtitle }}</div>
+                    </div>
+                  </button>
+                </div>
+              </template>
             </div>
-            <input
-              id="wp-blur-range"
-              type="range"
-              min="0"
-              max="24"
-              step="1"
-              :value="wallpaper.blur"
-              @input="patchWallpaper({ blur: Number(($event.target as HTMLInputElement).value) })"
-              class="w-full"
-            />
-          </div>
-          <div>
-            <div class="mb-2 flex items-center justify-between text-[13px]">
-              <label for="wp-dim-range" style="color: var(--hl-text-secondary);">{{ L('壁纸遮罩强度（提升对比度）', 'Wallpaper Overlay') }}</label>
-              <span class="font-mono tabular-nums font-medium" style="color: var(--brand-accent);">{{ wallpaper.dim }}%</span>
+
+            <!-- 内置精选 -->
+            <div v-else-if="wpSourceTab === 'preset'" class="grid grid-cols-2 gap-2.5">
+              <button
+                v-for="preset in BUILTIN_WALLPAPERS"
+                :key="preset.id"
+                type="button"
+                @click="selectPreset(preset.id)"
+                class="group relative overflow-hidden rounded-xl border text-left transition-[border-color,box-shadow] duration-150 cursor-pointer"
+                :style="wallpaper.mode === 'preset' && wallpaper.presetId === preset.id
+                  ? { borderColor: 'var(--brand-accent)', boxShadow: '0 0 0 2px var(--brand-accent-soft)' }
+                  : { borderColor: 'var(--hl-border)' }"
+              >
+                <div class="relative aspect-video w-full overflow-hidden" style="background-color: var(--hl-bg);">
+                  <img
+                    :src="preset.dataUrl"
+                    :alt="getWallpaperName(preset)"
+                    loading="lazy"
+                    fetchpriority="low"
+                    class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                  />
+                  <span
+                    v-if="wallpaper.mode === 'preset' && wallpaper.presetId === preset.id"
+                    class="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full text-white shadow"
+                    style="background-color: var(--brand-accent);"
+                  >
+                    <Check class="h-3 w-3" aria-hidden="true" />
+                  </span>
+                </div>
+                <div class="px-2.5 py-1.5" style="background-color: var(--hl-surface-2);">
+                  <div class="text-xs font-medium" style="color: var(--hl-text);">{{ getWallpaperName(preset) }}</div>
+                  <div class="truncate text-[11px]" style="color: var(--hl-text-muted);">{{ getWallpaperSubtitle(preset) }}</div>
+                </div>
+              </button>
             </div>
-            <input
-              id="wp-dim-range"
-              type="range"
-              min="0"
-              max="80"
-              step="2"
-              :value="wallpaper.dim"
-              @input="patchWallpaper({ dim: Number(($event.target as HTMLInputElement).value) })"
-              class="w-full"
-            />
+
+            <!-- 自定义网络 URL 与本地图片上传 -->
+            <div v-else class="space-y-3.5">
+              <div class="hl-card-subtle p-3.5 space-y-2">
+                <label for="wallpaper-custom-url" class="hl-label mb-0">
+                  {{ L('网络图片直链 (URL)', 'Image URL') }}
+                </label>
+                <div class="flex flex-col gap-2">
+                  <input
+                    id="wallpaper-custom-url"
+                    v-model="customUrlInput"
+                    type="url"
+                    placeholder="https://example.com/wallpaper.jpg"
+                    class="hl-input flex-1"
+                    @keydown.enter.prevent="applyCustomUrl"
+                  />
+                  <button type="button" @click="applyCustomUrl" class="hl-btn hl-btn-primary w-full">
+                    {{ L('应用网络壁纸', 'Apply URL') }}
+                  </button>
+                </div>
+                <p v-if="urlError" class="text-xs text-rose-400">{{ urlError }}</p>
+              </div>
+
+              <div class="hl-card-subtle p-3.5 space-y-3">
+                <div>
+                  <div class="text-[13px] font-semibold" style="color: var(--hl-text);">{{ L('本地上传壁纸', 'Local Wallpaper Upload') }}</div>
+                  <div class="mt-0.5 text-[11px] leading-relaxed" style="color: var(--hl-text-muted);">{{ L('图片仅保存在当前浏览器 IndexedDB 本地存储中，支持高清大图（≤ 15MB）', 'Stored locally in browser IndexedDB (max 15MB)') }}</div>
+                  <input
+                    ref="fileInputEl"
+                    type="file"
+                    accept="image/*"
+                    class="hidden"
+                    @change="handleFileChange"
+                  />
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                  <button type="button" @click="triggerLocalFilePick" class="hl-btn hl-btn-secondary">
+                    <Upload class="h-4 w-4" style="color: var(--brand-accent);" aria-hidden="true" />
+                    <span>{{ localBlobUrl ? L('更换本地图片', 'Replace Local Image') : L('选择本地图片', 'Choose Local Image') }}</span>
+                  </button>
+
+                  <button
+                    v-if="localBlobUrl && wallpaper.mode !== 'local'"
+                    type="button"
+                    @click="patchWallpaper({ mode: 'local', hasLocalBlob: true })"
+                    class="hl-btn border"
+                    style="background-color: var(--brand-accent-soft); border-color: var(--brand-accent-border); color: var(--brand-accent);"
+                  >
+                    <Check class="h-4 w-4" aria-hidden="true" />
+                    <span>{{ L('使用已上传图片', 'Use Uploaded Image') }}</span>
+                  </button>
+
+                  <button v-if="localBlobUrl" type="button" @click="emit('clear-local')" class="hl-btn hl-btn-danger">
+                    <Trash2 class="h-4 w-4" aria-hidden="true" />
+                    <span>{{ L('清除本地图片', 'Clear Local Image') }}</span>
+                  </button>
+                </div>
+
+                <div v-if="localBlobUrl" class="overflow-hidden rounded-xl border max-h-32" style="border-color: var(--hl-border);">
+                  <img :src="localBlobUrl" :alt="L('已上传本地壁纸预览', 'Uploaded local wallpaper preview')" class="h-32 w-full object-cover" />
+                </div>
+                <p v-if="uploadError" class="text-xs text-rose-400">{{ uploadError }}</p>
+              </div>
+            </div>
+
+            <!-- 公共视觉调节（当启用壁纸时） -->
+            <div v-if="wallpaper.mode !== 'none'" class="hl-card-subtle p-3.5 grid grid-cols-1 gap-3.5">
+              <div>
+                <div class="mb-1.5 flex items-center justify-between text-xs">
+                  <label for="wp-blur-range" style="color: var(--hl-text-secondary);">{{ L('背景模糊度', 'Backdrop Blur') }}</label>
+                  <span class="font-mono tabular-nums font-medium" style="color: var(--brand-accent);">{{ wallpaper.blur }}px</span>
+                </div>
+                <input
+                  id="wp-blur-range"
+                  type="range"
+                  min="0"
+                  max="24"
+                  step="1"
+                  :value="wallpaper.blur"
+                  @input="patchWallpaper({ blur: Number(($event.target as HTMLInputElement).value) })"
+                  class="w-full"
+                />
+              </div>
+              <div>
+                <div class="mb-1.5 flex items-center justify-between text-xs">
+                  <label for="wp-dim-range" style="color: var(--hl-text-secondary);">{{ L('壁纸遮罩强度（提升对比度）', 'Wallpaper Overlay') }}</label>
+                  <span class="font-mono tabular-nums font-medium" style="color: var(--brand-accent);">{{ wallpaper.dim }}%</span>
+                </div>
+                <input
+                  id="wp-dim-range"
+                  type="range"
+                  min="0"
+                  max="80"
+                  step="2"
+                  :value="wallpaper.dim"
+                  @input="patchWallpaper({ dim: Number(($event.target as HTMLInputElement).value) })"
+                  class="w-full"
+                />
+              </div>
+            </div>
           </div>
         </div>
       </div>
     </div>
-  </BaseDialog>
+  </dialog>
 </template>

@@ -477,6 +477,76 @@ dialog.mwg-dialog[open]:where(:not([data-closing]))::backdrop {
   }
 }
 
+/* 右侧悬浮玻璃抽屉（无模糊浅遮罩，保留左侧界面实时预览） */
+dialog.mwg-drawer {
+  margin: 0;
+  margin-inline-start: auto;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inset-inline-start: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  inline-size: min(24.5rem, calc(100vw - 1.5rem));
+  max-inline-size: 100vw;
+  block-size: 100dvh;
+  max-block-size: 100dvh;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.mwg-drawer {
+    transform: translateX(24px);
+  }
+}
+
+dialog.mwg-drawer[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.mwg-drawer:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.mwg-drawer::backdrop {
+  background-color: rgba(2, 6, 18, 0);
+  overscroll-behavior: contain;
+  transition-property: background-color, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+dialog.mwg-drawer[open]:where(:not([data-closing])) {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateX(0);
+
+    @starting-style {
+      transform: translateX(24px);
+    }
+  }
+}
+
+dialog.mwg-drawer[open]:where(:not([data-closing]))::backdrop {
+  background-color: rgba(2, 6, 18, 0.14);
+
+  @starting-style {
+    background-color: rgba(2, 6, 18, 0);
+  }
+}
+
 /* 原生 Popover + CSS Anchor Positioning 边缘自适应翻转 */
 [popover].mwg-popover {
   color: inherit;
@@ -529,6 +599,8 @@ dialog.mwg-dialog[open]:where(:not([data-closing]))::backdrop {
 @media (prefers-reduced-motion: reduce) {
   dialog.mwg-dialog,
   dialog.mwg-dialog::backdrop,
+  dialog.mwg-drawer,
+  dialog.mwg-drawer::backdrop,
   [popover].mwg-popover,
   [popover].mwg-engine-popover,
   [popover].mwg-ip-popover {
@@ -726,7 +798,40 @@ details.mwg-details:not([open])::details-content {
 
 /* 门户首页固定底部状态栏与 WCAG 2.4.11 焦点安全区 */
 html.portal-has-bottom-bar {
-  scroll-padding-bottom: calc(3.75rem + env(safe-area-inset-bottom, 0px));
+  scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+/* 2D 网格拖拽排序全局交互态与无障碍焦点提示 */
+.portal-grid-dragging,
+.portal-grid-dragging * {
+  cursor: grabbing !important;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.portal-drag-handle {
+  position: relative;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+@media (pointer: coarse) {
+  .portal-drag-handle::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
+  }
+}
+
+.portal-card-item {
+  scroll-margin: 5rem 1rem;
+}
+
+.portal-card-item:has([data-drag-handle]:focus-visible) {
+  border-radius: 1rem;
+  outline: 2px solid var(--brand-accent);
+  outline-offset: 2px;
 }
 
 .portal-bottom-bar {

@@ -1,4 +1,4 @@
-import { L, isEn } from '@/i18n'
+import { L, displayGroupName, isEn } from '@/i18n'
 import {
   sanitizePortalPrefs,
   type PortalColumnSetting,
@@ -90,6 +90,9 @@ export interface PortalNavState {
   version: number
   initialized: boolean
   bookmarks: NavBookmark[]
+  itemOrder: string[]
+  groupOrder: string[]
+  showGroupBar: boolean
   customEngines: SearchEngine[]
   activeEngineId: string
   translateProvider: TranslateProviderId
@@ -428,6 +431,53 @@ export function displayBookmarkGroup(group?: string): string {
   return en ? L(g, en) : g
 }
 
+export function displayUnifiedGroup(group?: string): string {
+  const g = (group || '').trim()
+  if (!g) return displayGroupName(g)
+  if (BOOKMARK_GROUP_I18N[g]) {
+    return L(g, BOOKMARK_GROUP_I18N[g])
+  }
+  return displayGroupName(g)
+}
+
+export function serviceItemKey(id: number): string {
+  return `svc:${id}`
+}
+
+export function bookmarkItemKey(id: string): string {
+  return `bm:${id}`
+}
+
+export function sanitizeItemOrder(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  const validPattern = /^(svc:\d+|bm:[a-zA-Z0-9_-]{1,64})$/
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    if (!validPattern.test(item) || seen.has(item)) continue
+    seen.add(item)
+    out.push(item)
+    if (out.length >= 500) break
+  }
+  return out
+}
+
+export function sanitizeGroupOrder(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim().slice(0, 32)
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    out.push(trimmed)
+    if (out.length >= 64) break
+  }
+  return out
+}
+
 export function createDefaultBookmarks(): NavBookmark[] {
   const now = Date.now()
   return [
@@ -534,6 +584,9 @@ export function createDefaultPortalNavState(): PortalNavState {
     version: 1,
     initialized: true,
     bookmarks: createDefaultBookmarks(),
+    itemOrder: [],
+    groupOrder: [],
+    showGroupBar: true,
     customEngines: [],
     activeEngineId: 'bing',
     translateProvider: 'bing',
@@ -670,6 +723,9 @@ export function sanitizePortalNavState(raw: any): PortalNavState {
     version: 1,
     initialized: true,
     bookmarks,
+    itemOrder: sanitizeItemOrder(raw.itemOrder),
+    groupOrder: sanitizeGroupOrder(raw.groupOrder),
+    showGroupBar: typeof raw.showGroupBar === 'boolean' ? raw.showGroupBar : true,
     customEngines,
     activeEngineId,
     translateProvider,
@@ -793,6 +849,9 @@ export function exportPortalNavJson(state: PortalNavState): string {
     version: 1,
     exportedAt: new Date().toISOString(),
     bookmarks: state.bookmarks,
+    itemOrder: state.itemOrder,
+    groupOrder: state.groupOrder,
+    showGroupBar: state.showGroupBar,
     customEngines: state.customEngines,
     activeEngineId: state.activeEngineId,
     translateProvider: state.translateProvider,
