@@ -24,6 +24,7 @@ type Config struct {
 	NginxUseSudo           bool
 	NginxDryRun            bool
 	AccessLogRetentionDays int
+	IPGeoEnrichEnabled     bool
 	AdminLANOnly           bool
 	AdminAllowCIDRs        []string
 	AdminDenyStatus        int
@@ -54,6 +55,7 @@ func Load() *Config {
 		NginxUseSudo:           getEnvBool("HOMELAB_NGINX_USE_SUDO", false),
 		NginxDryRun:            getEnvBool("HOMELAB_NGINX_DRY_RUN", false),
 		AccessLogRetentionDays: retentionDays,
+		IPGeoEnrichEnabled:     getEnvBool("HOMELAB_IP_GEO_ENRICH_ENABLED", true),
 		AdminLANOnly:           getEnvBool("HOMELAB_ADMIN_LAN_ONLY", true),
 		AdminAllowCIDRs:        splitCSV(getEnv("HOMELAB_ADMIN_ALLOW_CIDRS", "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7")),
 		AdminDenyStatus:        getEnvInt("HOMELAB_ADMIN_DENY_STATUS", 403),

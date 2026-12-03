@@ -74,6 +74,14 @@ const (
 	AccessLogSourceNginx  = "nginx"
 )
 
+// 访问日志安全风险等级
+const (
+	RiskLevelNone   = "none"
+	RiskLevelLow    = "low"
+	RiskLevelMedium = "medium"
+	RiskLevelHigh   = "high"
+)
+
 // User 用户账号模型
 type User struct {
 	ID                int64     `json:"id"`
@@ -613,23 +621,65 @@ type AuditLog struct {
 
 // AccessLog 门户与 Nginx 反向代理访问日志模型
 type AccessLog struct {
-	ID           int64     `json:"id"`
-	Source       string    `json:"source"`
-	ServiceID    int64     `json:"service_id"`
-	ServiceName  string    `json:"service_name"`
-	Host         string    `json:"host"`
-	Method       string    `json:"method"`
-	Path         string    `json:"path"`
-	StatusCode   int       `json:"status_code"`
-	BytesSent    int64     `json:"bytes_sent"`
-	LatencyMs    int64     `json:"latency_ms"`
-	ClientIP     string    `json:"client_ip"`
-	IsLAN        bool      `json:"is_lan"`
-	Username     string    `json:"username"`
-	Referer      string    `json:"referer"`
-	UserAgent    string    `json:"user_agent"`
-	UpstreamAddr string    `json:"upstream_addr"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID                int64     `json:"id"`
+	Source            string    `json:"source"`
+	ServiceID         int64     `json:"service_id"`
+	ServiceName       string    `json:"service_name"`
+	Host              string    `json:"host"`
+	Scheme            string    `json:"scheme"`
+	ServerPort        int       `json:"server_port"`
+	Method            string    `json:"method"`
+	Path              string    `json:"path"`
+	QueryString       string    `json:"query_string"`
+	Protocol          string    `json:"protocol"`
+	TLSVersion        string    `json:"tls_version"`
+	StatusCode        int       `json:"status_code"`
+	RequestLength     int64     `json:"request_length"`
+	BytesSent         int64     `json:"bytes_sent"`
+	LatencyMs         int64     `json:"latency_ms"`
+	UpstreamStatus    string    `json:"upstream_status"`
+	UpstreamLatencyMs int64     `json:"upstream_latency_ms"`
+	ClientIP          string    `json:"client_ip"`
+	RemoteAddr        string    `json:"remote_addr"`
+	XFF               string    `json:"xff"`
+	IPVersion         string    `json:"ip_version"`
+	NetworkScope      string    `json:"network_scope"`
+	IPCountry         string    `json:"ip_country"`
+	IPCountryCode     string    `json:"ip_country_code"`
+	IPRegion          string    `json:"ip_region"`
+	IPCity            string    `json:"ip_city"`
+	IPISP             string    `json:"ip_isp"`
+	IPASN             string    `json:"ip_asn"`
+	IsLAN             bool      `json:"is_lan"`
+	Username          string    `json:"username"`
+	AuthType          string    `json:"auth_type"`
+	Referer           string    `json:"referer"`
+	RefererHost       string    `json:"referer_host"`
+	Origin            string    `json:"origin"`
+	UserAgent         string    `json:"user_agent"`
+	ContentType       string    `json:"content_type"`
+	RequestID         string    `json:"request_id"`
+	UpstreamAddr      string    `json:"upstream_addr"`
+	RiskLevel         string    `json:"risk_level"`
+	SecurityFlags     string    `json:"security_flags"`
+	CreatedAt         time.Time `json:"created_at"`
+}
+
+// IPGeoCache 持久化公网访客 IP 归属地与网络情报缓存
+type IPGeoCache struct {
+	IP          string    `json:"ip"`
+	Country     string    `json:"country"`
+	CountryCode string    `json:"country_code"`
+	Region      string    `json:"region"`
+	City        string    `json:"city"`
+	ISP         string    `json:"isp"`
+	Org         string    `json:"org"`
+	ASN         string    `json:"asn"`
+	Timezone    string    `json:"timezone"`
+	Source      string    `json:"source"`
+	LookupOK    bool      `json:"lookup_ok"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	ExpiresAt   time.Time `json:"expires_at"`
 }
 
 // 自动拉黑原因类型

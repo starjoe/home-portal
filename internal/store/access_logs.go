@@ -9,21 +9,26 @@ import (
 	"strings"
 	"time"
 
+	"homelab-portal/internal/ipinfo"
 	"homelab-portal/internal/models"
 )
 
 // AccessLogQueryFilter 访问日志分页检索条件
 type AccessLogQueryFilter struct {
-	Source      string
-	StatusClass string // 2xx, 3xx, 4xx, 5xx, error
-	Method      string
-	Network     string // lan, wan
-	Host        string
-	ClientIP    string
-	Keyword     string
-	Since       *time.Time
-	Page        int
-	PageSize    int
+	Source       string
+	StatusClass  string // 2xx, 3xx, 4xx, 5xx, error
+	Method       string
+	Network      string // lan, wan
+	Host         string
+	ClientIP     string
+	RiskLevel    string // any, high, medium, low, none
+	Referer      string
+	Country      string
+	SecurityFlag string
+	Keyword      string
+	Since        *time.Time
+	Page         int
+	PageSize     int
 }
 
 // AccessLogAnalyticsFilter 日志分析统计条件
@@ -37,21 +42,30 @@ type AccessLogAnalyticsFilter struct {
 
 // AccessLogSummary 汇总指标
 type AccessLogSummary struct {
-	TotalRequests  int     `json:"total_requests"`
-	UniqueIPs      int     `json:"unique_ips"`
-	ErrorRequests  int     `json:"error_requests"`
-	ErrorRate      float64 `json:"error_rate"`
-	TotalBytes     int64   `json:"total_bytes"`
-	AvgLatencyMs   float64 `json:"avg_latency_ms"`
-	LANRequests    int     `json:"lan_requests"`
-	WANRequests    int     `json:"wan_requests"`
-	NginxRequests  int     `json:"nginx_requests"`
-	PortalRequests int     `json:"portal_requests"`
+	TotalRequests    int     `json:"total_requests"`
+	UniqueIPs        int     `json:"unique_ips"`
+	ErrorRequests    int     `json:"error_requests"`
+	ErrorRate        float64 `json:"error_rate"`
+	TotalBytes       int64   `json:"total_bytes"`
+	AvgLatencyMs     float64 `json:"avg_latency_ms"`
+	LANRequests      int     `json:"lan_requests"`
+	WANRequests      int     `json:"wan_requests"`
+	NginxRequests    int     `json:"nginx_requests"`
+	PortalRequests   int     `json:"portal_requests"`
+	RiskRequests     int     `json:"risk_requests"`
+	HighRiskRequests int     `json:"high_risk_requests"`
+	RefererRequests  int     `json:"referer_requests"`
 }
 
 // StatusBucket 状态码分类计数
 type StatusBucket struct {
 	Class string `json:"class"`
+	Count int    `json:"count"`
+}
+
+// RiskBucket 安全风险等级分布计数
+type RiskBucket struct {
+	Level string `json:"level"`
 	Count int    `json:"count"`
 }
 
@@ -75,6 +89,7 @@ type AccessLogAnalytics struct {
 	Range           string           `json:"range"`
 	Summary         AccessLogSummary `json:"summary"`
 	StatusBreakdown []StatusBucket   `json:"status_breakdown"`
+	RiskBreakdown   []RiskBucket     `json:"risk_breakdown"`
 	MethodBreakdown []MethodBucket   `json:"method_breakdown"`
 	Timeline        []TimelinePoint  `json:"timeline"`
 }
@@ -83,6 +98,12 @@ type AccessLogAnalytics struct {
 type RankingItem struct {
 	Key          string  `json:"key"`
 	SubLabel     string  `json:"sub_label"`
+	Country      string  `json:"country"`
+	CountryCode  string  `json:"country_code"`
+	Location     string  `json:"location"`
+	ISP          string  `json:"isp"`
+	ASN          string  `json:"asn"`
+	RiskCount    int     `json:"risk_count"`
 	Requests     int     `json:"requests"`
 	UniqueIPs    int     `json:"unique_ips"`
 	ErrorCount   int     `json:"error_count"`
@@ -106,9 +127,13 @@ func (s *Store) BatchInsertAccessLogs(ctx context.Context, entries []models.Acce
 
 	stmt, err := tx.PrepareContext(ctx, `
 INSERT INTO access_logs (
-	source, service_id, service_name, host, method, path, status_code,
-	bytes_sent, latency_ms, client_ip, is_lan, username, referer, user_agent, upstream_addr, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	source, service_id, service_name, host, scheme, server_port, method, path, query_string,
+	protocol, tls_version, status_code, request_length, bytes_sent, latency_ms, upstream_status,
+	upstream_latency_ms, client_ip, remote_addr, xff, ip_version, network_scope, ip_country,
+	ip_country_code, ip_region, ip_city, ip_isp, ip_asn, is_lan, username, auth_type,
+	referer, referer_host, origin, user_agent, content_type, request_id, upstream_addr,
+	risk_level, security_flags, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -133,11 +158,38 @@ INSERT INTO access_logs (
 		if pathVal == "" {
 			pathVal = "/"
 		}
+		clientIP := strings.TrimSpace(e.ClientIP)
+		ipVersion := strings.TrimSpace(e.IPVersion)
+		networkScope := strings.TrimSpace(e.NetworkScope)
+		if (ipVersion == "" || networkScope == "") && clientIP != "" {
+			v, scope := ipinfo.ClassifyIP(clientIP, e.IsLAN)
+			if ipVersion == "" {
+				ipVersion = v
+			}
+			if networkScope == "" {
+				networkScope = scope
+			}
+		}
+		refererHost := strings.TrimSpace(e.RefererHost)
+		if refererHost == "" && strings.TrimSpace(e.Referer) != "" {
+			refererHost = ipinfo.ExtractRefererHost(e.Referer)
+		}
+		authType := strings.TrimSpace(e.AuthType)
+		if authType == "" {
+			authType = "none"
+		}
+		riskLevel := strings.ToLower(strings.TrimSpace(e.RiskLevel))
+		if riskLevel == "" {
+			riskLevel = models.RiskLevelNone
+		}
 		if _, err := stmt.ExecContext(ctx,
 			src, e.ServiceID, e.ServiceName, strings.ToLower(strings.TrimSpace(e.Host)),
-			method, pathVal, e.StatusCode, e.BytesSent, e.LatencyMs,
-			strings.TrimSpace(e.ClientIP), boolToInt(e.IsLAN), strings.TrimSpace(e.Username),
-			e.Referer, e.UserAgent, e.UpstreamAddr, ts,
+			strings.ToLower(strings.TrimSpace(e.Scheme)), e.ServerPort, method, pathVal, strings.TrimSpace(e.QueryString),
+			strings.TrimSpace(e.Protocol), strings.TrimSpace(e.TLSVersion), e.StatusCode, e.RequestLength, e.BytesSent, e.LatencyMs, strings.TrimSpace(e.UpstreamStatus),
+			e.UpstreamLatencyMs, clientIP, strings.TrimSpace(e.RemoteAddr), strings.TrimSpace(e.XFF), ipVersion, networkScope, strings.TrimSpace(e.IPCountry),
+			ipinfo.NormalizeCountryCode(e.IPCountryCode), strings.TrimSpace(e.IPRegion), strings.TrimSpace(e.IPCity), strings.TrimSpace(e.IPISP), strings.TrimSpace(e.IPASN), boolToInt(e.IsLAN), strings.TrimSpace(e.Username), authType,
+			e.Referer, refererHost, strings.TrimSpace(e.Origin), e.UserAgent, strings.TrimSpace(e.ContentType), strings.TrimSpace(e.RequestID), e.UpstreamAddr,
+			riskLevel, strings.TrimSpace(e.SecurityFlags), ts,
 		); err != nil {
 			return err
 		}
@@ -145,15 +197,15 @@ INSERT INTO access_logs (
 	return tx.Commit()
 }
 
-func buildAccessLogWhere(source, statusClass, method, network, host, clientIP, keyword string, since *time.Time) (string, []any) {
+func buildAccessLogWhere(f AccessLogQueryFilter) (string, []any) {
 	var where []string
 	var args []any
 
-	if v := strings.TrimSpace(source); v != "" {
+	if v := strings.TrimSpace(f.Source); v != "" {
 		where = append(where, "source = ?")
 		args = append(args, v)
 	}
-	switch strings.ToLower(strings.TrimSpace(statusClass)) {
+	switch strings.ToLower(strings.TrimSpace(f.StatusClass)) {
 	case "2xx":
 		where = append(where, "status_code >= 200 AND status_code < 300")
 	case "3xx":
@@ -165,32 +217,67 @@ func buildAccessLogWhere(source, statusClass, method, network, host, clientIP, k
 	case "error":
 		where = append(where, "status_code >= 400")
 	}
-	if v := strings.ToUpper(strings.TrimSpace(method)); v != "" {
+	if v := strings.ToUpper(strings.TrimSpace(f.Method)); v != "" {
 		where = append(where, "method = ?")
 		args = append(args, v)
 	}
-	switch strings.ToLower(strings.TrimSpace(network)) {
+	switch strings.ToLower(strings.TrimSpace(f.Network)) {
 	case "lan":
 		where = append(where, "is_lan = 1")
 	case "wan":
 		where = append(where, "is_lan = 0")
 	}
-	if v := strings.ToLower(strings.TrimSpace(host)); v != "" {
+	if v := strings.ToLower(strings.TrimSpace(f.Host)); v != "" {
 		where = append(where, "host = ?")
 		args = append(args, v)
 	}
-	if v := strings.TrimSpace(clientIP); v != "" {
+	if v := strings.TrimSpace(f.ClientIP); v != "" {
 		where = append(where, "client_ip = ?")
 		args = append(args, v)
 	}
-	if since != nil && !since.IsZero() {
-		where = append(where, "created_at >= ?")
-		args = append(args, since.UTC())
+	switch strings.ToLower(strings.TrimSpace(f.RiskLevel)) {
+	case "any", "risk":
+		where = append(where, "risk_level != '' AND risk_level != 'none'")
+	case models.RiskLevelHigh, models.RiskLevelMedium, models.RiskLevelLow, models.RiskLevelNone:
+		where = append(where, "risk_level = ?")
+		args = append(args, strings.ToLower(strings.TrimSpace(f.RiskLevel)))
 	}
-	if kw := strings.TrimSpace(keyword); kw != "" {
+	if v := strings.TrimSpace(f.Referer); v != "" {
+		like := "%" + v + "%"
+		where = append(where, "(referer_host = ? OR referer LIKE ?)")
+		args = append(args, strings.ToLower(v), like)
+	}
+	if v := strings.TrimSpace(f.Country); v != "" {
+		switch strings.ToLower(v) {
+		case "lan":
+			where = append(where, "is_lan = 1")
+		case "unknown":
+			where = append(where, "is_lan = 0 AND ip_country_code = '' AND ip_country = ''")
+		default:
+			like := "%" + v + "%"
+			where = append(where, "(UPPER(ip_country_code) = UPPER(?) OR ip_country LIKE ?)")
+			args = append(args, v, like)
+		}
+	}
+	if v := strings.ToLower(strings.TrimSpace(f.SecurityFlag)); v != "" {
+		where = append(where, "(',' || LOWER(security_flags) || ',') LIKE ?")
+		args = append(args, "%,"+v+",%")
+	}
+	if f.Since != nil && !f.Since.IsZero() {
+		where = append(where, "created_at >= ?")
+		args = append(args, f.Since.UTC())
+	}
+	if kw := strings.TrimSpace(f.Keyword); kw != "" {
 		like := "%" + kw + "%"
-		where = append(where, "(host LIKE ? OR service_name LIKE ? OR path LIKE ? OR client_ip LIKE ? OR username LIKE ? OR user_agent LIKE ?)")
-		args = append(args, like, like, like, like, like, like)
+		where = append(where, `(
+			host LIKE ? OR service_name LIKE ? OR path LIKE ? OR query_string LIKE ? OR
+			client_ip LIKE ? OR remote_addr LIKE ? OR ip_country LIKE ? OR ip_city LIKE ? OR
+			ip_isp LIKE ? OR ip_asn LIKE ? OR username LIKE ? OR referer LIKE ? OR
+			referer_host LIKE ? OR user_agent LIKE ? OR security_flags LIKE ? OR request_id LIKE ?
+		)`)
+		for i := 0; i < 16; i++ {
+			args = append(args, like)
+		}
 	}
 
 	if len(where) == 0 {
@@ -208,7 +295,7 @@ func (s *Store) QueryAccessLogs(ctx context.Context, f AccessLogQueryFilter) ([]
 		f.PageSize = 20
 	}
 
-	whereClause, args := buildAccessLogWhere(f.Source, f.StatusClass, f.Method, f.Network, f.Host, f.ClientIP, f.Keyword, f.Since)
+	whereClause, args := buildAccessLogWhere(f)
 
 	var total int
 	countSQL := "SELECT COUNT(1) FROM access_logs" + whereClause
@@ -218,8 +305,12 @@ func (s *Store) QueryAccessLogs(ctx context.Context, f AccessLogQueryFilter) ([]
 
 	offset := (f.Page - 1) * f.PageSize
 	querySQL := `
-SELECT id, source, service_id, service_name, host, method, path, status_code,
-       bytes_sent, latency_ms, client_ip, is_lan, username, referer, user_agent, upstream_addr, created_at
+SELECT id, source, service_id, service_name, host, scheme, server_port, method, path, query_string,
+       protocol, tls_version, status_code, request_length, bytes_sent, latency_ms, upstream_status,
+       upstream_latency_ms, client_ip, remote_addr, xff, ip_version, network_scope, ip_country,
+       ip_country_code, ip_region, ip_city, ip_isp, ip_asn, is_lan, username, auth_type,
+       referer, referer_host, origin, user_agent, content_type, request_id, upstream_addr,
+       risk_level, security_flags, created_at
 FROM access_logs` + whereClause + ` ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
 	queryArgs := append(append([]any{}, args...), f.PageSize, offset)
 
@@ -235,9 +326,12 @@ FROM access_logs` + whereClause + ` ORDER BY created_at DESC, id DESC LIMIT ? OF
 		var isLANInt int
 		if err := rows.Scan(
 			&item.ID, &item.Source, &item.ServiceID, &item.ServiceName, &item.Host,
-			&item.Method, &item.Path, &item.StatusCode, &item.BytesSent, &item.LatencyMs,
-			&item.ClientIP, &isLANInt, &item.Username, &item.Referer, &item.UserAgent,
-			&item.UpstreamAddr, &item.CreatedAt,
+			&item.Scheme, &item.ServerPort, &item.Method, &item.Path, &item.QueryString,
+			&item.Protocol, &item.TLSVersion, &item.StatusCode, &item.RequestLength, &item.BytesSent, &item.LatencyMs, &item.UpstreamStatus,
+			&item.UpstreamLatencyMs, &item.ClientIP, &item.RemoteAddr, &item.XFF, &item.IPVersion, &item.NetworkScope, &item.IPCountry,
+			&item.IPCountryCode, &item.IPRegion, &item.IPCity, &item.IPISP, &item.IPASN, &isLANInt, &item.Username, &item.AuthType,
+			&item.Referer, &item.RefererHost, &item.Origin, &item.UserAgent, &item.ContentType, &item.RequestID, &item.UpstreamAddr,
+			&item.RiskLevel, &item.SecurityFlags, &item.CreatedAt,
 		); err != nil {
 			return nil, 0, err
 		}
@@ -245,6 +339,80 @@ FROM access_logs` + whereClause + ` ORDER BY created_at DESC, id DESC LIMIT ? OF
 		list = append(list, item)
 	}
 	return list, total, rows.Err()
+}
+
+// GetIPGeoCache 查询持久化 IP 归属地缓存
+func (s *Store) GetIPGeoCache(ctx context.Context, ip string) (*models.IPGeoCache, error) {
+	var rec models.IPGeoCache
+	var lookupOKInt int
+	err := s.db.QueryRowContext(ctx, `
+SELECT ip, country, country_code, region, city, isp, org, asn, timezone, source, lookup_ok, updated_at, expires_at
+FROM ip_geo_cache WHERE ip = ?`, strings.TrimSpace(ip)).Scan(
+		&rec.IP, &rec.Country, &rec.CountryCode, &rec.Region, &rec.City,
+		&rec.ISP, &rec.Org, &rec.ASN, &rec.Timezone, &rec.Source,
+		&lookupOKInt, &rec.UpdatedAt, &rec.ExpiresAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rec.LookupOK = lookupOKInt == 1
+	return &rec, nil
+}
+
+// UpsertIPGeoCache 保存或更新公网 IP 归属地缓存
+func (s *Store) UpsertIPGeoCache(ctx context.Context, rec models.IPGeoCache) error {
+	now := time.Now().UTC()
+	if rec.UpdatedAt.IsZero() {
+		rec.UpdatedAt = now
+	}
+	if rec.ExpiresAt.IsZero() {
+		rec.ExpiresAt = now.Add(24 * time.Hour)
+	}
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO ip_geo_cache (
+	ip, country, country_code, region, city, isp, org, asn, timezone, source, lookup_ok, updated_at, expires_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(ip) DO UPDATE SET
+	country = excluded.country,
+	country_code = excluded.country_code,
+	region = excluded.region,
+	city = excluded.city,
+	isp = excluded.isp,
+	org = excluded.org,
+	asn = excluded.asn,
+	timezone = excluded.timezone,
+	source = excluded.source,
+	lookup_ok = excluded.lookup_ok,
+	updated_at = excluded.updated_at,
+	expires_at = excluded.expires_at`,
+		strings.TrimSpace(rec.IP), rec.Country, ipinfo.NormalizeCountryCode(rec.CountryCode),
+		rec.Region, rec.City, rec.ISP, rec.Org, rec.ASN, rec.Timezone, rec.Source,
+		boolToInt(rec.LookupOK), rec.UpdatedAt.UTC(), rec.ExpiresAt.UTC(),
+	)
+	return err
+}
+
+// BackfillAccessLogGeo 按 IP 异步回填已入库访问日志中缺失的归属地与网络情报字段
+func (s *Store) BackfillAccessLogGeo(ctx context.Context, rec models.IPGeoCache) error {
+	if !rec.LookupOK || strings.TrimSpace(rec.IP) == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `
+UPDATE access_logs
+SET
+	ip_country = COALESCE(NULLIF(ip_country, ''), ?),
+	ip_country_code = COALESCE(NULLIF(ip_country_code, ''), ?),
+	ip_region = COALESCE(NULLIF(ip_region, ''), ?),
+	ip_city = COALESCE(NULLIF(ip_city, ''), ?),
+	ip_isp = COALESCE(NULLIF(ip_isp, ''), ?),
+	ip_asn = COALESCE(NULLIF(ip_asn, ''), ?)
+WHERE client_ip = ? AND (ip_country = '' OR ip_isp = '' OR ip_country_code = '')`,
+		rec.Country, ipinfo.NormalizeCountryCode(rec.CountryCode), rec.Region, rec.City, rec.ISP, rec.ASN, strings.TrimSpace(rec.IP),
+	)
+	return err
 }
 
 // ListRecentAccessHosts 列出近期访问日志中出现过的域名列表
@@ -278,17 +446,22 @@ func (s *Store) ListRecentAccessHosts(ctx context.Context, since *time.Time, lim
 	return hosts, rows.Err()
 }
 
-// GetAccessLogAnalytics 聚合统计访问量、异常率、来源分布与时间趋势
+// GetAccessLogAnalytics 聚合统计访问量、异常率、安全风险分布与时间趋势
 func (s *Store) GetAccessLogAnalytics(ctx context.Context, f AccessLogAnalyticsFilter) (*AccessLogAnalytics, error) {
 	now := f.Now.UTC()
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
 	rangeKey, since, step, bucketCount := resolveAnalyticsRange(f.Range, f.Since, now)
-	whereClause, args := buildAccessLogWhere(f.Source, "", "", f.Network, "", "", "", &since)
+	whereClause, args := buildAccessLogWhere(AccessLogQueryFilter{
+		Source:  f.Source,
+		Network: f.Network,
+		Since:   &since,
+	})
 
 	var summary AccessLogSummary
 	var c2xx, c3xx, c4xx, c5xx int
+	var rHigh, rMed, rLow, rNone int
 	sumSQL := `
 SELECT
 	COUNT(1),
@@ -300,10 +473,17 @@ SELECT
 	COALESCE(SUM(CASE WHEN is_lan = 0 THEN 1 ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN source = 'nginx' THEN 1 ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN source = 'portal' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN risk_level != '' AND risk_level != 'none' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN risk_level = 'high' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN referer != '' THEN 1 ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN status_code >= 200 AND status_code < 300 THEN 1 ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN status_code >= 300 AND status_code < 400 THEN 1 ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN status_code >= 400 AND status_code < 500 THEN 1 ELSE 0 END), 0),
-	COALESCE(SUM(CASE WHEN status_code >= 500 THEN 1 ELSE 0 END), 0)
+	COALESCE(SUM(CASE WHEN status_code >= 500 THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN risk_level = 'high' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN risk_level = 'medium' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN risk_level = 'low' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN risk_level = '' OR risk_level = 'none' THEN 1 ELSE 0 END), 0)
 FROM access_logs` + whereClause
 
 	if err := s.db.QueryRowContext(ctx, sumSQL, args...).Scan(
@@ -316,7 +496,11 @@ FROM access_logs` + whereClause
 		&summary.WANRequests,
 		&summary.NginxRequests,
 		&summary.PortalRequests,
+		&summary.RiskRequests,
+		&summary.HighRiskRequests,
+		&summary.RefererRequests,
 		&c2xx, &c3xx, &c4xx, &c5xx,
+		&rHigh, &rMed, &rLow, &rNone,
 	); err != nil {
 		return nil, err
 	}
@@ -330,6 +514,13 @@ FROM access_logs` + whereClause
 		{Class: "3xx", Count: c3xx},
 		{Class: "4xx", Count: c4xx},
 		{Class: "5xx", Count: c5xx},
+	}
+
+	riskBreakdown := []RiskBucket{
+		{Level: models.RiskLevelHigh, Count: rHigh},
+		{Level: models.RiskLevelMedium, Count: rMed},
+		{Level: models.RiskLevelLow, Count: rLow},
+		{Level: models.RiskLevelNone, Count: rNone},
 	}
 
 	methodSQL := "SELECT method, COUNT(1) AS cnt FROM access_logs" + whereClause + " GROUP BY method ORDER BY cnt DESC LIMIT 8"
@@ -359,6 +550,7 @@ FROM access_logs` + whereClause
 		Range:           rangeKey,
 		Summary:         summary,
 		StatusBreakdown: statusBreakdown,
+		RiskBreakdown:   riskBreakdown,
 		MethodBreakdown: methodBreakdown,
 		Timeline:        timeline,
 	}, nil
@@ -431,7 +623,7 @@ func (s *Store) buildTimeline(ctx context.Context, whereClause string, args []an
 	return points, rows.Err()
 }
 
-// QueryAccessLogRankings 按指定维度（hosts / paths / ips / errors）分页聚合排行
+// QueryAccessLogRankings 按指定维度（hosts / paths / ips / errors / referers / countries / risks）分页聚合排行
 func (s *Store) QueryAccessLogRankings(ctx context.Context, f AccessLogAnalyticsFilter, dimension string, page, pageSize int) ([]RankingItem, int, error) {
 	if page <= 0 {
 		page = 1
@@ -450,29 +642,68 @@ func (s *Store) QueryAccessLogRankings(ctx context.Context, f AccessLogAnalytics
 		dim = "hosts"
 	}
 
-	var statusFilter string
-	if dim == "errors" {
-		statusFilter = "error"
+	qf := AccessLogQueryFilter{
+		Source:  f.Source,
+		Network: f.Network,
+		Since:   &since,
 	}
-	whereClause, args := buildAccessLogWhere(f.Source, statusFilter, "", f.Network, "", "", "", &since)
+	if dim == "errors" {
+		qf.StatusClass = "error"
+	} else if dim == "risks" {
+		qf.RiskLevel = "any"
+	}
+
+	whereClause, args := buildAccessLogWhere(qf)
+	if dim == "referers" {
+		if whereClause == "" {
+			whereClause = " WHERE referer != ''"
+		} else {
+			whereClause += " AND referer != ''"
+		}
+	}
 
 	var countExpr, selectExpr, groupExpr string
 	switch dim {
 	case "paths":
 		countExpr = "COUNT(DISTINCT path)"
-		selectExpr = "path AS k, COALESCE(MAX(NULLIF(host, '')), '') AS sub_label, 0 AS is_lan"
+		selectExpr = "path AS k, COALESCE(MAX(NULLIF(host, '')), '') AS sub_label, '' AS ctry, '' AS ccode, '' AS reg, '' AS cty, '' AS isp, '' AS asn, 0 AS is_lan"
 		groupExpr = "path"
 	case "ips":
 		countExpr = "COUNT(DISTINCT client_ip)"
-		selectExpr = "COALESCE(NULLIF(client_ip, ''), '-') AS k, COALESCE(MAX(NULLIF(username, '')), '') AS sub_label, MAX(is_lan) AS is_lan"
+		selectExpr = `COALESCE(NULLIF(client_ip, ''), '-') AS k,
+			COALESCE(MAX(NULLIF(username, '')), '') AS sub_label,
+			COALESCE(MAX(NULLIF(ip_country, '')), '') AS ctry,
+			COALESCE(MAX(NULLIF(ip_country_code, '')), '') AS ccode,
+			COALESCE(MAX(NULLIF(ip_region, '')), '') AS reg,
+			COALESCE(MAX(NULLIF(ip_city, '')), '') AS cty,
+			COALESCE(MAX(NULLIF(ip_isp, '')), '') AS isp,
+			COALESCE(MAX(NULLIF(ip_asn, '')), '') AS asn,
+			MAX(is_lan) AS is_lan`
 		groupExpr = "COALESCE(NULLIF(client_ip, ''), '-')"
 	case "errors":
 		countExpr = "COUNT(DISTINCT (COALESCE(host, '') || '|' || path))"
-		selectExpr = "path AS k, COALESCE(NULLIF(host, ''), '(direct)') AS sub_label, 0 AS is_lan"
+		selectExpr = "path AS k, COALESCE(NULLIF(host, ''), '(direct)') AS sub_label, '' AS ctry, '' AS ccode, '' AS reg, '' AS cty, '' AS isp, '' AS asn, 0 AS is_lan"
 		groupExpr = "COALESCE(NULLIF(host, ''), '(direct)'), path"
+	case "referers":
+		countExpr = "COUNT(DISTINCT COALESCE(NULLIF(referer_host, ''), referer))"
+		selectExpr = "COALESCE(NULLIF(referer_host, ''), referer) AS k, COALESCE(MAX(NULLIF(referer, '')), '') AS sub_label, '' AS ctry, '' AS ccode, '' AS reg, '' AS cty, '' AS isp, '' AS asn, 0 AS is_lan"
+		groupExpr = "COALESCE(NULLIF(referer_host, ''), referer)"
+	case "countries":
+		countExpr = "COUNT(DISTINCT CASE WHEN is_lan = 1 THEN 'LAN' ELSE COALESCE(NULLIF(ip_country_code, ''), NULLIF(ip_country, ''), 'Unknown') END)"
+		selectExpr = `CASE WHEN is_lan = 1 THEN 'LAN' ELSE COALESCE(NULLIF(ip_country_code, ''), NULLIF(ip_country, ''), 'Unknown') END AS k,
+			COALESCE(MAX(NULLIF(ip_isp, '')), '') AS sub_label,
+			CASE WHEN MAX(is_lan) = 1 THEN 'LAN' ELSE COALESCE(MAX(NULLIF(ip_country, '')), '') END AS ctry,
+			CASE WHEN MAX(is_lan) = 1 THEN 'LAN' ELSE COALESCE(MAX(NULLIF(ip_country_code, '')), '') END AS ccode,
+			'' AS reg, '' AS cty, '' AS isp, '' AS asn,
+			MAX(is_lan) AS is_lan`
+		groupExpr = "CASE WHEN is_lan = 1 THEN 'LAN' ELSE COALESCE(NULLIF(ip_country_code, ''), NULLIF(ip_country, ''), 'Unknown') END"
+	case "risks":
+		countExpr = "COUNT(DISTINCT (COALESCE(NULLIF(security_flags, ''), risk_level) || '|' || path))"
+		selectExpr = "COALESCE(NULLIF(security_flags, ''), risk_level) AS k, path AS sub_label, COALESCE(MAX(NULLIF(risk_level, '')), '') AS ctry, '' AS ccode, '' AS reg, '' AS cty, COALESCE(MAX(NULLIF(host, '')), '') AS isp, '' AS asn, 0 AS is_lan"
+		groupExpr = "COALESCE(NULLIF(security_flags, ''), risk_level), path"
 	default: // hosts
 		countExpr = "COUNT(DISTINCT COALESCE(NULLIF(host, ''), '(direct)'))"
-		selectExpr = "COALESCE(NULLIF(host, ''), '(direct)') AS k, COALESCE(MAX(NULLIF(service_name, '')), '') AS sub_label, 0 AS is_lan"
+		selectExpr = "COALESCE(NULLIF(host, ''), '(direct)') AS k, COALESCE(MAX(NULLIF(service_name, '')), '') AS sub_label, '' AS ctry, '' AS ccode, '' AS reg, '' AS cty, '' AS isp, '' AS asn, 0 AS is_lan"
 		groupExpr = "COALESCE(NULLIF(host, ''), '(direct)')"
 	}
 
@@ -489,6 +720,7 @@ SELECT
 	COUNT(1) AS reqs,
 	COUNT(DISTINCT NULLIF(client_ip, '')) AS uniq_ips,
 	COALESCE(SUM(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END), 0) AS err_cnt,
+	COALESCE(SUM(CASE WHEN risk_level != '' AND risk_level != 'none' THEN 1 ELSE 0 END), 0) AS risk_cnt,
 	COALESCE(AVG(latency_ms), 0) AS avg_lat,
 	COALESCE(SUM(bytes_sent), 0) AS sum_bytes,
 	COALESCE(MAX(created_at), '') AS last_seen
@@ -507,15 +739,23 @@ LIMIT ? OFFSET ?`, selectExpr, whereClause, groupExpr)
 	items := make([]RankingItem, 0, pageSize)
 	for rows.Next() {
 		var item RankingItem
+		var region, city string
 		var isLANInt int
 		var lastSeenRaw string
 		if err := rows.Scan(
 			&item.Key,
 			&item.SubLabel,
+			&item.Country,
+			&item.CountryCode,
+			&region,
+			&city,
+			&item.ISP,
+			&item.ASN,
 			&isLANInt,
 			&item.Requests,
 			&item.UniqueIPs,
 			&item.ErrorCount,
+			&item.RiskCount,
 			&item.AvgLatencyMs,
 			&item.TotalBytes,
 			&lastSeenRaw,
@@ -523,6 +763,9 @@ LIMIT ? OFFSET ?`, selectExpr, whereClause, groupExpr)
 			return nil, 0, err
 		}
 		item.IsLAN = isLANInt == 1
+		if dim == "ips" {
+			item.Location = formatGeoSummary(item.Country, item.CountryCode, region, city)
+		}
 		item.AvgLatencyMs = math.Round(item.AvgLatencyMs*10) / 10
 		if item.Requests > 0 {
 			item.ErrorRate = math.Round((float64(item.ErrorCount)*10000)/float64(item.Requests)) / 100
@@ -531,6 +774,22 @@ LIMIT ? OFFSET ?`, selectExpr, whereClause, groupExpr)
 		items = append(items, item)
 	}
 	return items, total, rows.Err()
+}
+
+func formatGeoSummary(country, countryCode, region, city string) string {
+	parts := make([]string, 0, 3)
+	if country != "" {
+		parts = append(parts, country)
+	} else if countryCode != "" {
+		parts = append(parts, countryCode)
+	}
+	if region != "" && region != country {
+		parts = append(parts, region)
+	}
+	if city != "" && city != region && city != country {
+		parts = append(parts, city)
+	}
+	return strings.Join(parts, " · ")
 }
 
 func normalizeTimestampString(raw string) string {

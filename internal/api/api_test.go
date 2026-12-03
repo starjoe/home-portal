@@ -243,16 +243,27 @@ func TestAdminPageLANGuardAndAccessLogEndpoints(t *testing.T) {
 
 	_ = st.BatchInsertAccessLogs(context.Background(), []models.AccessLog{
 		{
-			Source:     models.AccessLogSourceNginx,
-			Host:       "app.example.com",
-			Method:     "GET",
-			Path:       "/index",
-			StatusCode: 200,
-			BytesSent:  1024,
-			LatencyMs:  12,
-			ClientIP:   "203.0.113.88",
-			IsLAN:      false,
-			CreatedAt:  time.Now().UTC(),
+			Source:        models.AccessLogSourceNginx,
+			Host:          "app.example.com",
+			Scheme:        "https",
+			ServerPort:    8443,
+			Method:        "GET",
+			Path:          "/index",
+			QueryString:   "tab=home",
+			Protocol:      "HTTP/2.0",
+			TLSVersion:    "TLSv1.3",
+			StatusCode:    200,
+			BytesSent:     1024,
+			LatencyMs:     12,
+			ClientIP:      "203.0.113.88",
+			IPCountry:     "Japan",
+			IPCountryCode: "JP",
+			IsLAN:         false,
+			Referer:       "https://search.example.com/q?k=1",
+			RefererHost:   "search.example.com",
+			RiskLevel:     models.RiskLevelHigh,
+			SecurityFlags: "sqli",
+			CreatedAt:     time.Now().UTC(),
 		},
 		{
 			Source:     models.AccessLogSourcePortal,
@@ -268,7 +279,7 @@ func TestAdminPageLANGuardAndAccessLogEndpoints(t *testing.T) {
 		},
 	})
 
-	reqLogs := httptest.NewRequest(http.MethodGet, "/api/admin/access-logs?page=1&page_size=10", nil)
+	reqLogs := httptest.NewRequest(http.MethodGet, "/api/admin/access-logs?page=1&page_size=10&reff=search.example.com&risk_level=high&country=JP", nil)
 	reqLogs.RemoteAddr = "192.168.1.50:12345"
 	for _, ck := range cookies {
 		reqLogs.AddCookie(ck)
@@ -282,8 +293,8 @@ func TestAdminPageLANGuardAndAccessLogEndpoints(t *testing.T) {
 		Total int `json:"total"`
 	}
 	_ = json.Unmarshal(wLogs.Body.Bytes(), &logsResp)
-	if logsResp.Total < 2 {
-		t.Fatalf("expected at least 2 access logs, got %d", logsResp.Total)
+	if logsResp.Total != 1 {
+		t.Fatalf("expected 1 filtered access log, got %d", logsResp.Total)
 	}
 
 	reqAnalytics := httptest.NewRequest(http.MethodGet, "/api/admin/access-logs/analytics?range=24h", nil)
@@ -297,15 +308,17 @@ func TestAdminPageLANGuardAndAccessLogEndpoints(t *testing.T) {
 		t.Fatalf("analytics failed: %d %s", wAnalytics.Code, wAnalytics.Body.String())
 	}
 
-	reqRank := httptest.NewRequest(http.MethodGet, "/api/admin/access-logs/analytics/rankings?dimension=hosts&page=1&page_size=5", nil)
-	reqRank.RemoteAddr = "192.168.1.50:12345"
-	for _, ck := range cookies {
-		reqRank.AddCookie(ck)
-	}
-	wRank := httptest.NewRecorder()
-	h.ServeHTTP(wRank, reqRank)
-	if wRank.Code != http.StatusOK {
-		t.Fatalf("rankings failed: %d %s", wRank.Code, wRank.Body.String())
+	for _, dim := range []string{"hosts", "referers", "countries", "risks"} {
+		reqRank := httptest.NewRequest(http.MethodGet, "/api/admin/access-logs/analytics/rankings?dimension="+dim+"&page=1&page_size=5", nil)
+		reqRank.RemoteAddr = "192.168.1.50:12345"
+		for _, ck := range cookies {
+			reqRank.AddCookie(ck)
+		}
+		wRank := httptest.NewRecorder()
+		h.ServeHTTP(wRank, reqRank)
+		if wRank.Code != http.StatusOK {
+			t.Fatalf("rankings(%s) failed: %d %s", dim, wRank.Code, wRank.Body.String())
+		}
 	}
 
 	reqClear := httptest.NewRequest(http.MethodDelete, "/api/admin/access-logs?older_than_days=0", nil)

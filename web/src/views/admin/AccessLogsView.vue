@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { Search, RefreshCw, Trash2, BarChart3, RotateCcw, Eye, ShieldBan } from 'lucide-vue-next'
+import { Search, RefreshCw, Trash2, BarChart3, RotateCcw, Eye, ShieldBan, ShieldAlert } from 'lucide-vue-next'
 import { api, type AccessLog } from '@/api/client'
 import PaginationBar from '@/components/PaginationBar.vue'
 import BaseDialog from '@/components/BaseDialog.vue'
@@ -26,6 +26,10 @@ const filter = reactive({
   method: '',
   host: '',
   client_ip: '',
+  risk_level: '',
+  referer: '',
+  country: '',
+  security_flag: '',
   keyword: '',
   page: 1,
   page_size: 20,
@@ -40,6 +44,11 @@ function applyRouteQuery() {
   if (typeof q.method === 'string') filter.method = q.method
   if (typeof q.host === 'string') filter.host = q.host
   if (typeof q.client_ip === 'string') filter.client_ip = q.client_ip
+  if (typeof q.risk_level === 'string') filter.risk_level = q.risk_level
+  if (typeof q.referer === 'string') filter.referer = q.referer
+  else if (typeof q.reff === 'string') filter.referer = q.reff
+  if (typeof q.country === 'string') filter.country = q.country
+  if (typeof q.security_flag === 'string') filter.security_flag = q.security_flag
   if (typeof q.keyword === 'string') filter.keyword = q.keyword
 }
 
@@ -55,6 +64,10 @@ async function loadLogs() {
       method: filter.method,
       host: filter.host,
       client_ip: filter.client_ip,
+      risk_level: filter.risk_level,
+      referer: filter.referer,
+      country: filter.country,
+      security_flag: filter.security_flag,
       keyword: filter.keyword,
       page: filter.page,
       page_size: filter.page_size,
@@ -82,6 +95,10 @@ function resetFilters() {
   filter.method = ''
   filter.host = ''
   filter.client_ip = ''
+  filter.risk_level = ''
+  filter.referer = ''
+  filter.country = ''
+  filter.security_flag = ''
   filter.keyword = ''
   filter.page = 1
   loadLogs()
@@ -107,6 +124,22 @@ function onPageSizeChange(nextSize: number) {
 function filterByIP(ip: string) {
   selectedLog.value = null
   filter.client_ip = ip
+  filter.page = 1
+  loadLogs()
+}
+
+function filterByReferer(refHost: string) {
+  if (!refHost) return
+  selectedLog.value = null
+  filter.referer = refHost
+  filter.page = 1
+  loadLogs()
+}
+
+function filterByFlag(flag: string) {
+  if (!flag) return
+  selectedLog.value = null
+  filter.security_flag = flag
   filter.page = 1
   loadLogs()
 }
@@ -168,6 +201,47 @@ function statusClassBadge(code: number): string {
   return 'bg-white/[0.06] text-zinc-300 border-white/10'
 }
 
+function riskBadgeClass(level: string): string {
+  switch (level) {
+    case 'high':
+      return 'border-rose-500/35 bg-rose-500/15 text-rose-300'
+    case 'medium':
+      return 'border-amber-500/35 bg-amber-500/15 text-amber-300'
+    case 'low':
+      return 'border-sky-500/30 bg-sky-500/12 text-sky-300'
+    default:
+      return 'border-white/10 bg-white/[0.04] text-zinc-500'
+  }
+}
+
+function riskLabel(level: string): string {
+  switch (level) {
+    case 'high':
+      return L('高危', 'High')
+    case 'medium':
+      return L('中危', 'Med')
+    case 'low':
+      return L('低危', 'Low')
+    default:
+      return L('正常', 'Clean')
+  }
+}
+
+function splitFlags(flags: string): string[] {
+  if (!flags) return []
+  return flags.split(',').map((s) => s.trim()).filter(Boolean)
+}
+
+function formatIPLocation(log: AccessLog): string {
+  const parts: string[] = []
+  if (log.ip_country_code) parts.push(log.ip_country_code)
+  else if (log.ip_country) parts.push(log.ip_country)
+  if (log.ip_region && log.ip_region !== log.ip_country) parts.push(log.ip_region)
+  if (log.ip_city && log.ip_city !== log.ip_region && log.ip_city !== log.ip_country) parts.push(log.ip_city)
+  if (log.ip_isp) parts.push(log.ip_isp)
+  return parts.join(' · ')
+}
+
 function methodBadgeClass(method: string): string {
   switch (method.toUpperCase()) {
     case 'GET':
@@ -215,7 +289,7 @@ onMounted(() => {
       <div>
         <h1 class="text-xl font-bold tracking-tight text-zinc-100">{{ L('访问日志', 'Access Logs') }}</h1>
         <p class="mt-1 text-[13px] text-zinc-400">
-          {{ L('统一记录并检索门户与托管 Nginx 反向代理的 HTTP 请求轨迹、来源 IP 与状态码', 'Search HTTP requests, client IPs, latency, and status codes across Portal and managed Nginx') }}
+          {{ L('统一记录并检索门户与托管 Nginx 反向代理的 HTTP 请求轨迹、访客 IP 情报、Ref 来源与安全风险特征', 'Search HTTP requests, visitor IP geo, referer sources, and security risk signals across Portal and Nginx') }}
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2.5">
@@ -245,7 +319,7 @@ onMounted(() => {
     <div class="hl-card p-4 space-y-3">
       <div class="flex flex-wrap items-center gap-2.5">
         <div class="relative w-full sm:w-64">
-          <label for="access-keyword" class="visually-hidden">{{ L('搜索路径、域名、IP 或 User-Agent', 'Search path, host, IP, or UA') }}</label>
+          <label for="access-keyword" class="visually-hidden">{{ L('搜索路径、参数、Ref、IP、归属地或风险标签', 'Search path, query, Ref, IP, geo, or flags') }}</label>
           <Search class="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-zinc-500" aria-hidden="true" />
           <input
             id="access-keyword"
@@ -253,7 +327,7 @@ onMounted(() => {
             type="search"
             enterkeyhint="search"
             @keydown.enter="onSearchKeydown"
-            :placeholder="L('搜索路径、域名、IP、UA...', 'Search path, host, IP, UA...')"
+            :placeholder="L('搜索路径、参数、Ref、IP、ISP、标签...', 'Search path, query, Ref, IP, ISP, flags...')"
             class="hl-input pl-9"
           />
         </div>
@@ -266,7 +340,7 @@ onMounted(() => {
           <option value="all">{{ L('全部时间', 'All Time') }}</option>
         </select>
 
-        <select v-model="filter.source" @change="search" :aria-label="L('日志来源', 'Source')" class="hl-select w-auto min-w-[7.5rem]">
+        <select v-model="filter.source" @change="search" :aria-label="L('日志来源', 'Source')" class="hl-select w-auto min-w-[7rem]">
           <option value="">{{ L('全部来源', 'All Sources') }}</option>
           <option value="nginx">Nginx</option>
           <option value="portal">Portal</option>
@@ -276,6 +350,14 @@ onMounted(() => {
           <option value="">{{ L('公网 + 内网', 'WAN & LAN') }}</option>
           <option value="wan">{{ L('仅公网 (WAN)', 'WAN Only') }}</option>
           <option value="lan">{{ L('仅内网 (LAN)', 'LAN Only') }}</option>
+        </select>
+
+        <select v-model="filter.risk_level" @change="search" :aria-label="L('安全风险等级', 'Risk level')" class="hl-select w-auto min-w-[7.5rem]">
+          <option value="">{{ L('全部风险', 'All Risks') }}</option>
+          <option value="any">{{ L('存在风险', 'Any Risk') }}</option>
+          <option value="high">{{ L('高危 (High)', 'High Risk') }}</option>
+          <option value="medium">{{ L('中危 (Medium)', 'Medium Risk') }}</option>
+          <option value="low">{{ L('低危 (Low)', 'Low Risk') }}</option>
         </select>
 
         <select v-model="filter.status_class" @change="search" :aria-label="L('状态码分类', 'Status class')" class="hl-select w-auto min-w-[7.5rem]">
@@ -310,7 +392,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <div v-if="filter.client_ip || filter.host" class="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+      <div v-if="filter.client_ip || filter.host || filter.referer || filter.country || filter.security_flag" class="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
         <span class="text-zinc-500">{{ L('当前精确筛选:', 'Active filters:') }}</span>
         <span v-if="filter.client_ip" class="inline-flex items-center gap-1.5 rounded-full border border-sky-400/25 bg-sky-400/10 px-2.5 py-0.5 font-mono text-sky-300">
           IP: {{ filter.client_ip }}
@@ -320,28 +402,41 @@ onMounted(() => {
           Host: {{ filter.host }}
           <button type="button" @click="filter.host = ''; search()" class="hover:text-white cursor-pointer" :aria-label="L('清除域名筛选', 'Clear host filter')">×</button>
         </span>
+        <span v-if="filter.referer" class="inline-flex items-center gap-1.5 rounded-full border border-violet-400/25 bg-violet-400/10 px-2.5 py-0.5 font-mono text-violet-300">
+          Ref: {{ filter.referer }}
+          <button type="button" @click="filter.referer = ''; search()" class="hover:text-white cursor-pointer" :aria-label="L('清除 Ref 筛选', 'Clear referer filter')">×</button>
+        </span>
+        <span v-if="filter.country" class="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/25 bg-cyan-400/10 px-2.5 py-0.5 font-mono text-cyan-300">
+          Region: {{ filter.country }}
+          <button type="button" @click="filter.country = ''; search()" class="hover:text-white cursor-pointer" :aria-label="L('清除地区筛选', 'Clear country filter')">×</button>
+        </span>
+        <span v-if="filter.security_flag" class="inline-flex items-center gap-1.5 rounded-full border border-rose-400/25 bg-rose-400/10 px-2.5 py-0.5 font-mono text-rose-300">
+          Flag: {{ filter.security_flag }}
+          <button type="button" @click="filter.security_flag = ''; search()" class="hover:text-white cursor-pointer" :aria-label="L('清除安全标签筛选', 'Clear security flag filter')">×</button>
+        </span>
       </div>
     </div>
 
     <!-- 响应式访问日志表 -->
     <div tabindex="0" role="region" :aria-label="L('访问日志列表', 'Access logs table')" class="hl-card mwg-table-wrap overflow-x-auto max-h-[640px]">
       <table class="hl-table w-full text-left">
-        <thead class="whitespace-nowrap">
+        <thead class="sticky top-0 z-10 whitespace-nowrap bg-zinc-950/95 backdrop-blur">
           <tr>
             <th scope="col">{{ L('时间', 'Time') }}</th>
-            <th scope="col">{{ L('来源 / 网络', 'Source / Net') }}</th>
-            <th scope="col">{{ L('客户端 IP', 'Client IP') }}</th>
+            <th scope="col">{{ L('来源 / 协议', 'Source / Proto') }}</th>
+            <th scope="col">{{ L('访客 IP 与归属地', 'Visitor IP & Geo') }}</th>
             <th scope="col">{{ L('域名 / 服务', 'Host / Service') }}</th>
-            <th scope="col">{{ L('请求路径', 'Request') }}</th>
+            <th scope="col">{{ L('请求路径与参数', 'Request & Query') }}</th>
+            <th scope="col">{{ L('来源 (Ref)', 'Referer') }}</th>
+            <th scope="col">{{ L('安全风险', 'Risk') }}</th>
             <th scope="col">{{ L('状态', 'Status') }}</th>
-            <th scope="col" class="text-right">{{ L('耗时', 'Latency') }}</th>
-            <th scope="col" class="text-right">{{ L('流量', 'Bytes') }}</th>
+            <th scope="col" class="text-right">{{ L('耗时 / 流量', 'Latency / Bytes') }}</th>
             <th scope="col" class="text-right">{{ L('详情', 'Info') }}</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-white/[0.06]">
           <tr v-if="logs.length === 0">
-            <td colspan="9" class="py-12 text-center text-[13px] text-zinc-500">
+            <td colspan="10" class="py-12 text-center text-[13px] text-zinc-500">
               {{ loading ? L('正在加载访问日志...', 'Loading access logs...') : L('暂无匹配的访问日志记录', 'No matching access logs') }}
             </td>
           </tr>
@@ -364,31 +459,75 @@ onMounted(() => {
                   {{ item.is_lan ? 'LAN' : 'WAN' }}
                 </span>
               </div>
-            </td>
-            <td class="whitespace-nowrap font-mono text-xs text-zinc-200">
-              <button
-                v-if="item.client_ip"
-                type="button"
-                @click="filterByIP(item.client_ip)"
-                class="hover:text-sky-300 transition-colors cursor-pointer"
-                :title="L('点击按此 IP 筛选', 'Filter by this IP')"
-              >
-                {{ item.client_ip }}
-              </button>
-              <span v-else>-</span>
-              <span v-if="item.username" class="ml-1.5 text-[11px] text-zinc-500">({{ item.username }})</span>
+              <div v-if="item.scheme || item.tls_version" class="mt-1 font-mono text-[10px] text-zinc-500">
+                {{ [item.scheme?.toUpperCase(), item.tls_version, item.protocol].filter(Boolean).join(' · ') }}
+              </div>
             </td>
             <td class="max-w-[14rem]">
+              <div class="flex items-center gap-1.5 min-w-0 font-mono text-xs text-zinc-200">
+                <button
+                  v-if="item.client_ip"
+                  type="button"
+                  @click="filterByIP(item.client_ip)"
+                  class="truncate hover:text-sky-300 transition-colors cursor-pointer"
+                  :title="L('点击按此 IP 筛选', 'Filter by this IP')"
+                >
+                  {{ item.client_ip }}
+                </button>
+                <span v-else>-</span>
+                <span v-if="item.ip_version" class="shrink-0 rounded border border-white/10 bg-white/[0.04] px-1 py-0 text-[10px] text-zinc-400">
+                  {{ item.ip_version === 'IPv6' ? 'v6' : 'v4' }}
+                </span>
+                <span v-if="item.username" class="shrink-0 text-[11px] text-zinc-500">({{ item.username }})</span>
+              </div>
+              <div v-if="formatIPLocation(item)" class="mt-0.5 truncate text-[11px] text-zinc-500" :title="`${formatIPLocation(item)}${item.ip_asn ? ' · ' + item.ip_asn : ''}`">
+                {{ formatIPLocation(item) }}
+              </div>
+            </td>
+            <td class="max-w-[12rem]">
               <div class="truncate font-mono text-xs text-zinc-200" :title="item.host">{{ item.host || '-' }}</div>
               <div v-if="item.service_name" class="truncate text-[11px] text-zinc-500">{{ item.service_name }}</div>
             </td>
-            <td class="max-w-[18rem]">
+            <td class="max-w-[17rem]">
               <div class="flex items-center gap-2 min-w-0">
                 <span :class="['shrink-0 rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold', methodBadgeClass(item.method)]">
                   {{ item.method }}
                 </span>
-                <span class="truncate font-mono text-xs text-zinc-300" :title="item.path">{{ item.path }}</span>
+                <span class="truncate font-mono text-xs text-zinc-300" :title="item.query_string ? `${item.path}?${item.query_string}` : item.path">
+                  {{ item.path }}<span v-if="item.query_string" class="text-zinc-500">?{{ item.query_string }}</span>
+                </span>
               </div>
+            </td>
+            <td class="max-w-[11rem]">
+              <button
+                v-if="item.referer_host || item.referer"
+                type="button"
+                @click="filterByReferer(item.referer_host || item.referer)"
+                class="block max-w-full truncate font-mono text-xs text-zinc-300 hover:text-violet-300 transition-colors cursor-pointer"
+                :title="item.referer || item.referer_host"
+              >
+                {{ item.referer_host || item.referer }}
+              </button>
+              <span v-else class="text-xs text-zinc-600">-</span>
+            </td>
+            <td class="whitespace-nowrap">
+              <div v-if="item.risk_level && item.risk_level !== 'none'" class="flex flex-wrap items-center gap-1">
+                <span :class="['inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase', riskBadgeClass(item.risk_level)]">
+                  <ShieldAlert class="h-3 w-3" aria-hidden="true" />
+                  {{ riskLabel(item.risk_level) }}
+                </span>
+                <button
+                  v-for="flag in splitFlags(item.security_flags).slice(0, 2)"
+                  :key="flag"
+                  type="button"
+                  @click="filterByFlag(flag)"
+                  class="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 hover:border-rose-400/35 hover:text-rose-200 cursor-pointer"
+                  :title="L('按此安全标签筛选', 'Filter by security flag')"
+                >
+                  {{ flag }}
+                </button>
+              </div>
+              <span v-else class="text-[11px] text-zinc-600">-</span>
             </td>
             <td class="whitespace-nowrap">
               <span :class="['inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-xs font-semibold tabular-nums', statusClassBadge(item.status_code)]">
@@ -396,10 +535,8 @@ onMounted(() => {
               </span>
             </td>
             <td class="whitespace-nowrap text-right font-mono text-xs tabular-nums text-zinc-400">
-              {{ item.latency_ms }} ms
-            </td>
-            <td class="whitespace-nowrap text-right font-mono text-xs tabular-nums text-zinc-400">
-              {{ formatBytes(item.bytes_sent) }}
+              <div>{{ item.latency_ms }} ms</div>
+              <div class="text-[11px] text-zinc-500">{{ formatBytes(item.bytes_sent) }}</div>
             </td>
             <td class="whitespace-nowrap text-right">
               <button
@@ -429,47 +566,103 @@ onMounted(() => {
       :open="!!selectedLog"
       :title="L('访问请求详情', 'Access Request Details')"
       :subtitle="selectedLog ? `${selectedLog.method} ${selectedLog.path}` : ''"
-      max-width-class="max-w-xl"
+      max-width-class="max-w-2xl"
       @close="selectedLog = null"
     >
-      <div v-if="selectedLog" class="p-6 space-y-4 text-[13px]">
-        <div class="grid grid-cols-2 gap-3">
+      <div v-if="selectedLog" class="p-6 space-y-4 text-[13px] max-h-[80vh] overflow-y-auto">
+        <!-- 1. 请求与传输概览 -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
           <div class="hl-card-subtle p-3">
             <div class="text-xs text-zinc-500">{{ L('记录时间', 'Timestamp') }}</div>
             <div class="mt-1 font-mono text-xs text-zinc-200">{{ formatDateTime(selectedLog.created_at) }}</div>
           </div>
           <div class="hl-card-subtle p-3">
-            <div class="text-xs text-zinc-500">{{ L('来源 / 网络', 'Source / Network') }}</div>
-            <div class="mt-1 font-mono text-xs text-zinc-200 uppercase">{{ selectedLog.source }} · {{ selectedLog.is_lan ? 'LAN' : 'WAN' }}</div>
-          </div>
-          <div class="hl-card-subtle p-3">
-            <div class="text-xs text-zinc-500">{{ L('客户端 IP', 'Client IP') }}</div>
-            <div class="mt-1 font-mono text-xs text-zinc-200">{{ selectedLog.client_ip || '-' }}</div>
-          </div>
-          <div class="hl-card-subtle p-3">
-            <div class="text-xs text-zinc-500">{{ L('状态码 / 耗时 / 流量', 'Status / Latency / Bytes') }}</div>
-            <div class="mt-1 font-mono text-xs text-zinc-200 tabular-nums">
-              {{ selectedLog.status_code }} · {{ selectedLog.latency_ms }} ms · {{ formatBytes(selectedLog.bytes_sent) }}
+            <div class="text-xs text-zinc-500">{{ L('来源 / 网络', 'Source / Scope') }}</div>
+            <div class="mt-1 font-mono text-xs text-zinc-200 uppercase">
+              {{ selectedLog.source }} · {{ selectedLog.is_lan ? 'LAN' : 'WAN' }}{{ selectedLog.network_scope ? ` (${selectedLog.network_scope})` : '' }}
             </div>
           </div>
           <div class="hl-card-subtle p-3">
-            <div class="text-xs text-zinc-500">{{ L('域名 / 服务', 'Host / Service') }}</div>
-            <div class="mt-1 font-mono text-xs text-zinc-200 break-all">{{ selectedLog.host || '-' }} {{ selectedLog.service_name ? `(${selectedLog.service_name})` : '' }}</div>
+            <div class="text-xs text-zinc-500">{{ L('协议 / 端口 / TLS', 'Scheme / Port / TLS') }}</div>
+            <div class="mt-1 font-mono text-xs text-zinc-200">
+              {{ [selectedLog.scheme?.toUpperCase(), selectedLog.server_port ? `:${selectedLog.server_port}` : '', selectedLog.protocol, selectedLog.tls_version].filter(Boolean).join(' · ') || '-' }}
+            </div>
           </div>
           <div class="hl-card-subtle p-3">
-            <div class="text-xs text-zinc-500">{{ L('上游地址 / 用户', 'Upstream / User') }}</div>
-            <div class="mt-1 font-mono text-xs text-zinc-200 break-all">{{ selectedLog.upstream_addr || selectedLog.username || '-' }}</div>
+            <div class="text-xs text-zinc-500">{{ L('状态码 / 上游状态', 'Status / Upstream') }}</div>
+            <div class="mt-1 font-mono text-xs text-zinc-200 tabular-nums">
+              {{ selectedLog.status_code }}{{ selectedLog.upstream_status ? ` (upstream ${selectedLog.upstream_status})` : '' }}
+            </div>
+          </div>
+          <div class="hl-card-subtle p-3">
+            <div class="text-xs text-zinc-500">{{ L('总耗时 / 上游耗时', 'Latency / Upstream') }}</div>
+            <div class="mt-1 font-mono text-xs text-zinc-200 tabular-nums">
+              {{ selectedLog.latency_ms }} ms{{ selectedLog.upstream_latency_ms ? ` (up ${selectedLog.upstream_latency_ms} ms)` : '' }}
+            </div>
+          </div>
+          <div class="hl-card-subtle p-3">
+            <div class="text-xs text-zinc-500">{{ L('入站 / 出站流量', 'Req / Resp Bytes') }}</div>
+            <div class="mt-1 font-mono text-xs text-zinc-200 tabular-nums">
+              {{ formatBytes(selectedLog.request_length) }} / {{ formatBytes(selectedLog.bytes_sent) }}
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. 访客 IP 情报 -->
+        <div class="hl-card-subtle p-3.5 space-y-2">
+          <div class="text-xs font-semibold text-zinc-300">{{ L('访客 IP 情报', 'Visitor IP Intelligence') }}</div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-mono">
+            <div><span class="text-zinc-500">Client IP: </span><span class="text-sky-300">{{ selectedLog.client_ip || '-' }}</span> <span v-if="selectedLog.ip_version" class="text-zinc-400">({{ selectedLog.ip_version }})</span></div>
+            <div><span class="text-zinc-500">Remote Addr: </span><span class="text-zinc-200">{{ selectedLog.remote_addr || '-' }}</span></div>
+            <div><span class="text-zinc-500">{{ L('归属地: ', 'Geo: ') }}</span><span class="text-zinc-200">{{ [selectedLog.ip_country, selectedLog.ip_country_code, selectedLog.ip_region, selectedLog.ip_city].filter(Boolean).join(' · ') || '-' }}</span></div>
+            <div><span class="text-zinc-500">ISP / ASN: </span><span class="text-zinc-200">{{ [selectedLog.ip_isp, selectedLog.ip_asn].filter(Boolean).join(' · ') || '-' }}</span></div>
+          </div>
+          <div v-if="selectedLog.xff" class="text-xs font-mono break-all">
+            <span class="text-zinc-500">X-Forwarded-For: </span><span class="text-zinc-300">{{ selectedLog.xff }}</span>
+          </div>
+        </div>
+
+        <!-- 3. 安全分析信息 -->
+        <div class="hl-card-subtle p-3.5 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-zinc-300">{{ L('安全分析信息', 'Security Analysis') }}</span>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span :class="['inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase', riskBadgeClass(selectedLog.risk_level)]">
+                {{ riskLabel(selectedLog.risk_level) }}
+              </span>
+              <button
+                v-for="flag in splitFlags(selectedLog.security_flags)"
+                :key="flag"
+                type="button"
+                @click="filterByFlag(flag)"
+                class="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 hover:border-rose-400/35 hover:text-rose-200 cursor-pointer"
+              >
+                {{ flag }}
+              </button>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-mono">
+            <div><span class="text-zinc-500">Auth / User: </span><span class="text-zinc-200">{{ selectedLog.auth_type || 'none' }}{{ selectedLog.username ? ` (${selectedLog.username})` : '' }}</span></div>
+            <div><span class="text-zinc-500">Request ID: </span><span class="text-zinc-200 break-all">{{ selectedLog.request_id || '-' }}</span></div>
+            <div><span class="text-zinc-500">Origin: </span><span class="text-zinc-200 break-all">{{ selectedLog.origin || '-' }}</span></div>
+            <div><span class="text-zinc-500">Content-Type: </span><span class="text-zinc-200 break-all">{{ selectedLog.content_type || '-' }}</span></div>
+            <div class="sm:col-span-2"><span class="text-zinc-500">{{ L('域名 / 服务 / 上游: ', 'Host / Service / Upstream: ') }}</span><span class="text-zinc-200 break-all">{{ selectedLog.host || '-' }} {{ selectedLog.service_name ? `(${selectedLog.service_name})` : '' }} {{ selectedLog.upstream_addr ? `-> ${selectedLog.upstream_addr}` : '' }}</span></div>
           </div>
         </div>
 
         <div class="hl-card-subtle p-3 space-y-1">
-          <div class="text-xs text-zinc-500">{{ L('完整路径', 'Request Path') }}</div>
-          <div class="font-mono text-xs text-sky-300 break-all">{{ selectedLog.method }} {{ selectedLog.path }}</div>
+          <div class="text-xs text-zinc-500">{{ L('完整路径与查询参数（敏感参数已脱敏）', 'Request Path & Sanitized Query') }}</div>
+          <div class="font-mono text-xs text-sky-300 break-all">
+            {{ selectedLog.method }} {{ selectedLog.path }}<span v-if="selectedLog.query_string" class="text-zinc-400">?{{ selectedLog.query_string }}</span>
+          </div>
         </div>
 
-        <div v-if="selectedLog.referer" class="hl-card-subtle p-3 space-y-1">
-          <div class="text-xs text-zinc-500">Referer</div>
-          <div class="font-mono text-xs text-zinc-300 break-all">{{ selectedLog.referer }}</div>
+        <div v-if="selectedLog.referer || selectedLog.referer_host" class="hl-card-subtle p-3 space-y-1">
+          <div class="flex items-center justify-between">
+            <span class="text-xs text-zinc-500">Referer (Ref)</span>
+            <span v-if="selectedLog.referer_host" class="font-mono text-[11px] text-violet-300">{{ selectedLog.referer_host }}</span>
+          </div>
+          <div class="font-mono text-xs text-zinc-300 break-all">{{ selectedLog.referer || '-' }}</div>
         </div>
 
         <div class="hl-card-subtle p-3 space-y-1">

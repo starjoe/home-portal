@@ -363,17 +363,42 @@ export interface AccessLog {
   service_id: number
   service_name: string
   host: string
+  scheme: string
+  server_port: number
   method: string
   path: string
+  query_string: string
+  protocol: string
+  tls_version: string
   status_code: number
+  request_length: number
   bytes_sent: number
   latency_ms: number
+  upstream_status: string
+  upstream_latency_ms: number
   client_ip: string
+  remote_addr: string
+  xff: string
+  ip_version: string
+  network_scope: string
+  ip_country: string
+  ip_country_code: string
+  ip_region: string
+  ip_city: string
+  ip_isp: string
+  ip_asn: string
   is_lan: boolean
   username: string
+  auth_type: string
   referer: string
+  referer_host: string
+  origin: string
   user_agent: string
+  content_type: string
+  request_id: string
   upstream_addr: string
+  risk_level: 'none' | 'low' | 'medium' | 'high' | string
+  security_flags: string
   created_at: string
 }
 
@@ -388,10 +413,18 @@ export interface AccessLogSummary {
   wan_requests: number
   nginx_requests: number
   portal_requests: number
+  risk_requests: number
+  high_risk_requests: number
+  referer_requests: number
 }
 
 export interface AccessLogStatusBucket {
   class: string
+  count: number
+}
+
+export interface AccessLogRiskBucket {
+  level: 'high' | 'medium' | 'low' | 'none' | string
   count: number
 }
 
@@ -412,6 +445,7 @@ export interface AccessLogAnalytics {
   range: string
   summary: AccessLogSummary
   status_breakdown: AccessLogStatusBucket[]
+  risk_breakdown: AccessLogRiskBucket[]
   method_breakdown: AccessLogMethodBucket[]
   timeline: AccessLogTimelinePoint[]
   nginx_log_active: boolean
@@ -420,6 +454,12 @@ export interface AccessLogAnalytics {
 export interface AccessLogRankingItem {
   key: string
   sub_label: string
+  country: string
+  country_code: string
+  location: string
+  isp: string
+  asn: string
+  risk_count: number
   requests: number
   unique_ips: number
   error_count: number
@@ -848,6 +888,10 @@ export const api = {
     network?: string
     host?: string
     client_ip?: string
+    risk_level?: string
+    referer?: string
+    country?: string
+    security_flag?: string
     keyword?: string
     range?: string
     page?: number
@@ -860,6 +904,10 @@ export const api = {
     if (params.network) q.set('network', params.network)
     if (params.host) q.set('host', params.host)
     if (params.client_ip) q.set('client_ip', params.client_ip)
+    if (params.risk_level) q.set('risk_level', params.risk_level)
+    if (params.referer) q.set('referer', params.referer)
+    if (params.country) q.set('country', params.country)
+    if (params.security_flag) q.set('security_flag', params.security_flag)
     if (params.keyword) q.set('keyword', params.keyword)
     if (params.range) q.set('range', params.range)
     if (params.page) q.set('page', String(params.page))

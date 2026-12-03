@@ -12,6 +12,7 @@ import (
 
 	"homelab-portal/internal/acme"
 	"homelab-portal/internal/autoban"
+	"homelab-portal/internal/ipinfo"
 	"homelab-portal/internal/models"
 	"homelab-portal/internal/nginx"
 	"homelab-portal/internal/orchestrator"
@@ -26,6 +27,7 @@ type Scheduler struct {
 	orch         *orchestrator.Orchestrator
 	logIngestor  *nginx.AccessLogIngestor
 	autoBan      *autoban.Manager
+	ipEnricher   *ipinfo.Enricher
 	logRetention int
 	httpClient   *http.Client
 
@@ -64,6 +66,22 @@ func (s *Scheduler) AutoBanManager() *autoban.Manager {
 		return nil
 	}
 	return s.autoBan
+}
+
+// SetIPEnricher 配置异步公网 IP 归属地补全器
+func (s *Scheduler) SetIPEnricher(e *ipinfo.Enricher) {
+	if s == nil {
+		return
+	}
+	s.ipEnricher = e
+}
+
+// IPEnricher 返回当前关联的公网 IP 归属地补全器
+func (s *Scheduler) IPEnricher() *ipinfo.Enricher {
+	if s == nil {
+		return nil
+	}
+	return s.ipEnricher
 }
 
 // New 创建后台定时调度器

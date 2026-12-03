@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { Activity, AlertTriangle, Clock, Globe, RefreshCw, ScrollText, Users, ArrowUpRight, ShieldBan } from 'lucide-vue-next'
+import { Activity, AlertTriangle, Clock, Globe, RefreshCw, ScrollText, Users, ArrowUpRight, ShieldBan, ShieldAlert } from 'lucide-vue-next'
 import { api, type AccessLogAnalytics, type AccessLogRankingItem } from '@/api/client'
 import PaginationBar from '@/components/PaginationBar.vue'
 import { confirmAction } from '@/composables/useConfirm'
 import { L, formatDateTime, isEn } from '@/i18n'
 
-type RankDimension = 'hosts' | 'paths' | 'ips' | 'errors'
+type RankDimension = 'hosts' | 'paths' | 'ips' | 'referers' | 'countries' | 'risks' | 'errors'
 
 const loading = ref(false)
 const rankLoading = ref(false)
@@ -33,12 +33,21 @@ const analytics = ref<AccessLogAnalytics>({
     wan_requests: 0,
     nginx_requests: 0,
     portal_requests: 0,
+    risk_requests: 0,
+    high_risk_requests: 0,
+    referer_requests: 0,
   },
   status_breakdown: [
     { class: '2xx', count: 0 },
     { class: '3xx', count: 0 },
     { class: '4xx', count: 0 },
     { class: '5xx', count: 0 },
+  ],
+  risk_breakdown: [
+    { level: 'high', count: 0 },
+    { level: 'medium', count: 0 },
+    { level: 'low', count: 0 },
+    { level: 'none', count: 0 },
   ],
   method_breakdown: [],
   timeline: [],
@@ -62,7 +71,10 @@ const rangeOptions = computed(() => [
 const rankTabs = computed(() => [
   { key: 'hosts' as const, label: L('热门域名 / 服务', 'Top Hosts') },
   { key: 'paths' as const, label: L('热门请求路径', 'Top Paths') },
-  { key: 'ips' as const, label: L('活跃来源 IP', 'Top Client IPs') },
+  { key: 'ips' as const, label: L('活跃访客 IP', 'Top Visitor IPs') },
+  { key: 'referers' as const, label: L('引荐来源 (Ref)', 'Top Referers') },
+  { key: 'countries' as const, label: L('访客地区', 'Visitor Regions') },
+  { key: 'risks' as const, label: L('安全风险', 'Security Risks') },
   { key: 'errors' as const, label: L('异常请求排行', 'Top Errors') },
 ])
 
@@ -193,6 +205,45 @@ function statusBarColor(cls: string): string {
   }
 }
 
+function riskBarColor(level: string): string {
+  switch (level) {
+    case 'high':
+      return 'bg-rose-400'
+    case 'medium':
+      return 'bg-amber-400'
+    case 'low':
+      return 'bg-sky-400'
+    default:
+      return 'bg-zinc-600'
+  }
+}
+
+function riskLevelLabel(level: string): string {
+  switch (level) {
+    case 'high':
+      return L('高危 (High)', 'High')
+    case 'medium':
+      return L('中危 (Medium)', 'Medium')
+    case 'low':
+      return L('低危 (Low)', 'Low')
+    default:
+      return L('无风险 (Clean)', 'Clean')
+  }
+}
+
+function rankSubText(item: AccessLogRankingItem): string {
+  if (activeTab.value === 'ips') {
+    return [item.location, item.isp, item.asn, item.sub_label].filter(Boolean).join(' · ')
+  }
+  if (activeTab.value === 'countries') {
+    return [item.country, item.sub_label].filter(Boolean).join(' · ')
+  }
+  if (activeTab.value === 'risks') {
+    return [item.country ? `Risk: ${item.country}` : '', item.isp, item.sub_label].filter(Boolean).join(' · ')
+  }
+  return item.sub_label
+}
+
 function buildDrilldownQuery(item: AccessLogRankingItem) {
   const query: Record<string, string> = {
     range: filters.range,
@@ -205,6 +256,19 @@ function buildDrilldownQuery(item: AccessLogRankingItem) {
     query.keyword = item.key
   } else if (activeTab.value === 'ips' && item.key !== '-') {
     query.client_ip = item.key
+  } else if (activeTab.value === 'referers') {
+    query.referer = item.key
+  } else if (activeTab.value === 'countries') {
+    query.country = item.key
+  } else if (activeTab.value === 'risks') {
+    query.risk_level = 'any'
+    const firstFlag = item.key.split(',')[0]?.trim()
+    if (firstFlag && !['high', 'medium', 'low'].includes(firstFlag)) {
+      query.security_flag = firstFlag
+    }
+    if (item.sub_label) {
+      query.keyword = item.sub_label
+    }
   } else if (activeTab.value === 'errors') {
     query.status_class = 'error'
     query.keyword = item.key
@@ -255,7 +319,7 @@ onMounted(reloadAll)
       <div>
         <h1 class="text-xl font-bold tracking-tight text-zinc-100">{{ L('日志分析', 'Log Analytics') }}</h1>
         <p class="mt-1 text-[13px] text-zinc-400">
-          {{ L('多维度聚合门户与 Nginx 反向代理流量趋势、错误分布及热门来源排行', 'Analyze traffic trends, error distribution, latency, and top sources across Portal and Nginx') }}
+          {{ L('多维度聚合门户与 Nginx 反向代理流量趋势、访客地区、Ref 引荐来源及安全风险态势', 'Analyze traffic trends, visitor regions, referer sources, and security risk signals across Portal and Nginx') }}
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2.5">
@@ -305,8 +369,8 @@ onMounted(reloadAll)
       {{ errMsg }}
     </div>
 
-    <!-- 4 个汇总 KPI 卡片 -->
-    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <!-- 5 个汇总 KPI 卡片 -->
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
       <div class="hl-card p-5">
         <div class="flex items-center justify-between text-[13px] text-zinc-400">
           <span>{{ L('总请求数', 'Total Requests') }}</span>
@@ -334,6 +398,26 @@ onMounted(reloadAll)
         </div>
         <p class="mt-2 text-xs text-zinc-400 tabular-nums">
           {{ L('公网', 'WAN') }} {{ analytics.summary.wan_requests.toLocaleString() }} · {{ L('内网', 'LAN') }} {{ analytics.summary.lan_requests.toLocaleString() }}
+        </p>
+      </div>
+
+      <div class="hl-card p-5">
+        <div class="flex items-center justify-between text-[13px] text-zinc-400">
+          <span>{{ L('安全风险事件', 'Security Risks') }}</span>
+          <div :class="['flex h-8 w-8 items-center justify-center rounded-lg', analytics.summary.high_risk_requests > 0 ? 'bg-rose-500/15 text-rose-300' : 'bg-sky-400/12 text-sky-300']">
+            <ShieldAlert class="h-4 w-4" aria-hidden="true" />
+          </div>
+        </div>
+        <div class="mt-3 flex items-baseline gap-2">
+          <span class="text-3xl font-bold tracking-tight tabular-nums text-zinc-100">
+            {{ (analytics.summary.risk_requests || 0).toLocaleString() }}
+          </span>
+          <span v-if="analytics.summary.high_risk_requests > 0" class="text-xs font-semibold tabular-nums text-rose-300">
+            ({{ L('高危', 'High') }} {{ analytics.summary.high_risk_requests }})
+          </span>
+        </div>
+        <p class="mt-2 text-xs text-zinc-400 tabular-nums">
+          {{ L('含 Ref 引荐请求:', 'With Referer:') }} {{ (analytics.summary.referer_requests || 0).toLocaleString() }}
         </p>
       </div>
 
@@ -423,10 +507,10 @@ onMounted(reloadAll)
         </div>
       </div>
 
-      <!-- 状态码 & 网络边界分布 -->
+      <!-- 状态码、安全风险 & 网络边界分布 -->
       <div class="hl-card p-5 sm:p-6 space-y-5">
         <div>
-          <h2 class="text-base font-semibold tracking-tight text-zinc-100">{{ L('状态码与来源分布', 'Status & Network Breakdown') }}</h2>
+          <h2 class="text-base font-semibold tracking-tight text-zinc-100">{{ L('状态码与安全风险分布', 'Status & Risk Breakdown') }}</h2>
           <div class="mt-4 space-y-3">
             <div v-for="st in analytics.status_breakdown" :key="st.class" class="space-y-1">
               <div class="flex items-center justify-between text-xs">
@@ -444,6 +528,22 @@ onMounted(reloadAll)
                   :style="{ width: analytics.summary.total_requests > 0 ? `${Math.round((st.count / analytics.summary.total_requests) * 100)}%` : '0%' }"
                 />
               </div>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="analytics.risk_breakdown && analytics.risk_breakdown.length > 0" class="border-t border-white/[0.07] pt-4 space-y-2.5">
+          <div class="text-xs font-medium text-zinc-400">{{ L('安全风险分级', 'Security Risk Levels') }}</div>
+          <div v-for="rk in analytics.risk_breakdown.filter((r) => r.level !== 'none')" :key="rk.level" class="space-y-1">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-medium text-zinc-300">{{ riskLevelLabel(rk.level) }}</span>
+              <span class="font-mono tabular-nums text-zinc-400">{{ rk.count.toLocaleString() }}</span>
+            </div>
+            <div class="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+              <div
+                :class="['h-full rounded-full transition-[width] duration-300', riskBarColor(rk.level)]"
+                :style="{ width: analytics.summary.total_requests > 0 ? `${Math.min(100, Math.round((rk.count / analytics.summary.total_requests) * 100))}%` : '0%' }"
+              />
             </div>
           </div>
         </div>
@@ -522,13 +622,19 @@ onMounted(reloadAll)
                     : activeTab === 'paths'
                     ? L('请求路径', 'Path')
                     : activeTab === 'ips'
-                    ? L('客户端 IP', 'Client IP')
+                    ? L('访客 IP 与归属地', 'Visitor IP & Geo')
+                    : activeTab === 'referers'
+                    ? L('引荐来源 (Ref)', 'Referer Source')
+                    : activeTab === 'countries'
+                    ? L('访客地区', 'Visitor Region')
+                    : activeTab === 'risks'
+                    ? L('安全风险标签与路径', 'Security Flags & Path')
                     : L('异常路径与域名', 'Error Path & Host')
                 }}
               </th>
               <th scope="col" class="text-right">{{ L('请求数', 'Requests') }}</th>
               <th scope="col" class="text-right">{{ L('独立 IP', 'Unique IPs') }}</th>
-              <th scope="col" class="text-right">{{ L('异常数 / 占比', 'Errors / Rate') }}</th>
+              <th scope="col" class="text-right">{{ L('异常 / 风险', 'Errors / Risks') }}</th>
               <th scope="col" class="text-right">{{ L('平均耗时', 'Avg Latency') }}</th>
               <th scope="col" class="text-right">{{ L('流量', 'Bytes') }}</th>
               <th scope="col">{{ L('最近活跃', 'Last Seen') }}</th>
@@ -541,15 +647,15 @@ onMounted(reloadAll)
                 {{ rankLoading ? L('正在聚合排行数据...', 'Aggregating rankings...') : L('当前时段暂无统计数据', 'No ranking data in selected window') }}
               </td>
             </tr>
-            <tr v-for="(item, idx) in rankItems" :key="`${item.key}-${item.sub_label}`">
+            <tr v-for="(item, idx) in rankItems" :key="`${item.key}-${item.sub_label}-${idx}`">
               <td class="font-mono text-xs tabular-nums text-zinc-500">
                 {{ (rankPage - 1) * rankPageSize + idx + 1 }}
               </td>
-              <td class="max-w-[20rem]">
+              <td class="max-w-[22rem]">
                 <div class="flex items-center gap-2 min-w-0">
                   <span class="truncate font-mono text-xs text-zinc-100" :title="item.key">{{ item.key }}</span>
                   <span
-                    v-if="activeTab === 'ips'"
+                    v-if="activeTab === 'ips' || activeTab === 'countries'"
                     :class="[
                       'shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium',
                       item.is_lan ? 'border-zinc-500/25 bg-zinc-500/10 text-zinc-300' : 'border-violet-500/25 bg-violet-500/10 text-violet-300'
@@ -558,7 +664,7 @@ onMounted(reloadAll)
                     {{ item.is_lan ? 'LAN' : 'WAN' }}
                   </span>
                 </div>
-                <div v-if="item.sub_label" class="truncate text-[11px] text-zinc-500" :title="item.sub_label">{{ item.sub_label }}</div>
+                <div v-if="rankSubText(item)" class="truncate text-[11px] text-zinc-500" :title="rankSubText(item)">{{ rankSubText(item) }}</div>
                 <div class="mt-1.5 h-1 w-full max-w-[14rem] overflow-hidden rounded-full bg-white/[0.05]">
                   <div
                     class="h-full rounded-full bg-sky-400/75"
@@ -575,6 +681,9 @@ onMounted(reloadAll)
               <td class="whitespace-nowrap text-right font-mono text-xs tabular-nums">
                 <span :class="item.error_count > 0 ? 'text-amber-300' : 'text-zinc-400'">
                   {{ item.error_count }} ({{ item.error_rate }}%)
+                </span>
+                <span v-if="item.risk_count > 0" class="ml-1.5 text-rose-300">
+                  · {{ item.risk_count }} {{ L('风险', 'risk') }}
                 </span>
               </td>
               <td class="whitespace-nowrap text-right font-mono text-xs tabular-nums text-zinc-400">

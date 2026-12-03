@@ -2,8 +2,11 @@ package middleware
 
 import (
 	"context"
+	"crypto/tls"
 	"net"
+	"net/netip"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -11,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"homelab-portal/internal/config"
+	"homelab-portal/internal/ipinfo"
 	"homelab-portal/internal/models"
 	"homelab-portal/internal/store"
 )
@@ -39,14 +43,15 @@ var skippedAccessLogExt = map[string]struct{}{
 
 // AccessLogRecorder 异步批量落库门户自身处理的所有访问请求
 type AccessLogRecorder struct {
-	store     *store.Store
-	cfg       *config.Config
-	ch        chan models.AccessLog
-	stopOnce  sync.Once
-	stopCh    chan struct{}
-	doneCh    chan struct{}
-	closeMu   sync.RWMutex
-	closed    bool
+	store    *store.Store
+	cfg      *config.Config
+	enricher *ipinfo.Enricher
+	ch       chan models.AccessLog
+	stopOnce sync.Once
+	stopCh   chan struct{}
+	doneCh   chan struct{}
+	closeMu  sync.RWMutex
+	closed   bool
 }
 
 // NewAccessLogRecorder 创建异步访问日志记录器并注册到 Store 关闭钩子
@@ -63,6 +68,16 @@ func NewAccessLogRecorder(st *store.Store, cfg *config.Config) *AccessLogRecorde
 		st.RegisterCloser(r.Close)
 	}
 	return r
+}
+
+// SetIPEnricher 配置公网访客 IP 归属地异步补全器
+func (r *AccessLogRecorder) SetIPEnricher(e *ipinfo.Enricher) {
+	if r == nil {
+		return
+	}
+	r.closeMu.Lock()
+	r.enricher = e
+	r.closeMu.Unlock()
 }
 
 // Close 停止后台写入协程并把缓冲区剩余日志刷盘
@@ -91,6 +106,11 @@ func (r *AccessLogRecorder) run() {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if r.enricher != nil {
+			for i := range batch {
+				r.enricher.EnrichEntry(ctx, &batch[i])
+			}
+		}
 		_ = r.store.BatchInsertAccessLogs(ctx, batch)
 		cancel()
 		batch = batch[:0]
@@ -163,22 +183,173 @@ func (r *AccessLogRecorder) Middleware() gin.HandlerFunc {
 			bytesSent = 0
 		}
 
-		r.enqueue(models.AccessLog{
-			Source:      models.AccessLogSourcePortal,
-			ServiceName: "Portal",
-			Host:        NormalizeLogHost(c.Request.Host),
-			Method:      c.Request.Method,
-			Path:        reqPath,
-			StatusCode:  c.Writer.Status(),
-			BytesSent:   bytesSent,
-			LatencyMs:   latency,
-			ClientIP:    clientIP,
-			IsLAN:       isLAN,
-			Username:    username,
-			Referer:     truncateStr(c.Request.Referer(), 256),
-			UserAgent:   truncateStr(c.Request.UserAgent(), 256),
-			CreatedAt:   time.Now().UTC(),
+		remoteAddr := extractRemoteIPOnly(c.Request.RemoteAddr)
+		trustedHop := isTrustedHop(remoteAddr, r.cfg)
+		xff := truncateStr(c.GetHeader("X-Forwarded-For"), 256)
+		cfIP := truncateStr(c.GetHeader("CF-Connecting-IP"), 64)
+		ipVersion, networkScope := ipinfo.ClassifyIP(clientIP, isLAN)
+		cfCountry := ""
+		if trustedHop {
+			cfCountry = ipinfo.NormalizeCountryCode(c.GetHeader("CF-IPCountry"))
+		}
+
+		scheme, serverPort := resolveRequestSchemeAndPort(c, trustedHop)
+		tlsVersion := formatTLSVersion(c.Request.TLS)
+		rawQuery := c.Request.URL.RawQuery
+		sanitizedQuery := ipinfo.SanitizeQueryString(rawQuery, 512)
+		referer := truncateStr(c.Request.Referer(), 512)
+		refererHost := ipinfo.ExtractRefererHost(referer)
+		ua := truncateStr(c.Request.UserAgent(), 256)
+		hasCookie := strings.TrimSpace(c.GetHeader("Cookie")) != ""
+		authType := ipinfo.NormalizeAuthType(c.GetHeader("Authorization"), hasCookie)
+		statusCode := c.Writer.Status()
+		reqLen := c.Request.ContentLength
+		if reqLen < 0 {
+			reqLen = 0
+		}
+		requestID := truncateStr(c.GetHeader("X-Request-ID"), 64)
+
+		riskLevel, secFlags := ipinfo.AnalyzeSecurity(ipinfo.SecurityInput{
+			Source:       models.AccessLogSourcePortal,
+			Method:       c.Request.Method,
+			Path:         reqPath,
+			QueryString:  rawQuery,
+			Protocol:     c.Request.Proto,
+			StatusCode:   statusCode,
+			ClientIP:     clientIP,
+			RemoteAddr:   remoteAddr,
+			XFF:          xff,
+			CFIP:         cfIP,
+			UserAgent:    ua,
+			IsLAN:        isLAN,
+			TrustedProxy: trustedHop,
 		})
+
+		r.enqueue(models.AccessLog{
+			Source:        models.AccessLogSourcePortal,
+			ServiceName:   "Portal",
+			Host:          NormalizeLogHost(c.Request.Host),
+			Scheme:        scheme,
+			ServerPort:    serverPort,
+			Method:        c.Request.Method,
+			Path:          reqPath,
+			QueryString:   sanitizedQuery,
+			Protocol:      truncateStr(c.Request.Proto, 32),
+			TLSVersion:    tlsVersion,
+			StatusCode:    statusCode,
+			RequestLength: reqLen,
+			BytesSent:     bytesSent,
+			LatencyMs:     latency,
+			ClientIP:      clientIP,
+			RemoteAddr:    remoteAddr,
+			XFF:           xff,
+			IPVersion:     ipVersion,
+			NetworkScope:  networkScope,
+			IPCountryCode: cfCountry,
+			IsLAN:         isLAN,
+			Username:      username,
+			AuthType:      authType,
+			Referer:       referer,
+			RefererHost:   refererHost,
+			Origin:        truncateStr(c.GetHeader("Origin"), 256),
+			UserAgent:     ua,
+			ContentType:   truncateStr(c.GetHeader("Content-Type"), 128),
+			RequestID:     requestID,
+			RiskLevel:     riskLevel,
+			SecurityFlags: secFlags,
+			CreatedAt:     time.Now().UTC(),
+		})
+	}
+}
+
+func extractRemoteIPOnly(remoteAddr string) string {
+	s := strings.TrimSpace(remoteAddr)
+	if s == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(s); err == nil {
+		return strings.TrimSpace(host)
+	}
+	return s
+}
+
+func isTrustedHop(remoteIP string, cfg *config.Config) bool {
+	addr, err := netip.ParseAddr(strings.TrimSpace(remoteIP))
+	if err != nil || !addr.IsValid() {
+		return false
+	}
+	addr = addr.Unmap()
+	if isCloudflareAddr(addr) {
+		return true
+	}
+	if cfg == nil {
+		return false
+	}
+	for _, raw := range cfg.TrustedProxies {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			continue
+		}
+		if strings.Contains(entry, "/") {
+			if p, pErr := netip.ParsePrefix(entry); pErr == nil && p.Contains(addr) {
+				return true
+			}
+		} else if a, aErr := netip.ParseAddr(entry); aErr == nil && a.Unmap() == addr {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveRequestSchemeAndPort(c *gin.Context, trustedHop bool) (string, int) {
+	scheme := "http"
+	if c.Request.TLS != nil {
+		scheme = "https"
+	}
+	if trustedHop {
+		if xfp := strings.ToLower(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto"))); xfp == "http" || xfp == "https" {
+			scheme = xfp
+		}
+	}
+
+	var port int
+	if trustedHop {
+		if p, err := strconv.Atoi(strings.TrimSpace(c.GetHeader("X-Forwarded-Port"))); err == nil && p > 0 && p <= 65535 {
+			port = p
+		}
+	}
+	if port == 0 {
+		if _, portStr, err := net.SplitHostPort(strings.TrimSpace(c.Request.Host)); err == nil {
+			if p, pErr := strconv.Atoi(portStr); pErr == nil && p > 0 && p <= 65535 {
+				port = p
+			}
+		}
+	}
+	if port == 0 {
+		if scheme == "https" {
+			port = 443
+		} else {
+			port = 80
+		}
+	}
+	return scheme, port
+}
+
+func formatTLSVersion(state *tls.ConnectionState) string {
+	if state == nil {
+		return ""
+	}
+	switch state.Version {
+	case tls.VersionTLS13:
+		return "TLSv1.3"
+	case tls.VersionTLS12:
+		return "TLSv1.2"
+	case tls.VersionTLS11:
+		return "TLSv1.1"
+	case tls.VersionTLS10:
+		return "TLSv1.0"
+	default:
+		return ""
 	}
 }
 

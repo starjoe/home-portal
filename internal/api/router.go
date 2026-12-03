@@ -76,6 +76,9 @@ func NewRouterWithMailer(
 
 	r.Use(middleware.BlacklistGuard(autoBanMgr))
 	accessRecorder := middleware.NewAccessLogRecorder(st, cfg)
+	if sched != nil && sched.IPEnricher() != nil {
+		accessRecorder.SetIPEnricher(sched.IPEnricher())
+	}
 	r.Use(accessRecorder.Middleware())
 
 	authH := NewAuthHandler(st, cipher, cfg, mailer)
@@ -91,6 +94,9 @@ func NewRouterWithMailer(
 	}
 	if logIngestor == nil {
 		logIngestor = nginx.NewAccessLogIngestor(st, cfg)
+	}
+	if sched != nil && sched.IPEnricher() != nil {
+		logIngestor.SetIPEnricher(sched.IPEnricher())
 	}
 	logIngestor.SetOnIngested(autoBanMgr.EvaluateAccessLogs)
 	accessLogH := NewAccessLogHandler(st, logIngestor)

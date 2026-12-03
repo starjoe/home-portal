@@ -15,6 +15,7 @@ import (
 	"homelab-portal/internal/autoban"
 	"homelab-portal/internal/config"
 	appcrypto "homelab-portal/internal/crypto"
+	"homelab-portal/internal/ipinfo"
 	"homelab-portal/internal/nginx"
 	"homelab-portal/internal/orchestrator"
 	"homelab-portal/internal/router"
@@ -81,6 +82,14 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	if cfg.IPGeoEnrichEnabled {
+		ipEnricher := ipinfo.NewEnricher(st)
+		ipEnricher.Start(ctx)
+		defer ipEnricher.Close()
+		logIngestor.SetIPEnricher(ipEnricher)
+		sched.SetIPEnricher(ipEnricher)
+	}
 
 	sched.Start(ctx)
 

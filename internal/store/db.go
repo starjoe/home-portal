@@ -294,17 +294,42 @@ CREATE TABLE IF NOT EXISTS access_logs (
 	service_id INTEGER NOT NULL DEFAULT 0,
 	service_name TEXT NOT NULL DEFAULT '',
 	host TEXT NOT NULL DEFAULT '',
+	scheme TEXT NOT NULL DEFAULT '',
+	server_port INTEGER NOT NULL DEFAULT 0,
 	method TEXT NOT NULL DEFAULT 'GET',
 	path TEXT NOT NULL DEFAULT '/',
+	query_string TEXT NOT NULL DEFAULT '',
+	protocol TEXT NOT NULL DEFAULT '',
+	tls_version TEXT NOT NULL DEFAULT '',
 	status_code INTEGER NOT NULL DEFAULT 200,
+	request_length INTEGER NOT NULL DEFAULT 0,
 	bytes_sent INTEGER NOT NULL DEFAULT 0,
 	latency_ms INTEGER NOT NULL DEFAULT 0,
+	upstream_status TEXT NOT NULL DEFAULT '',
+	upstream_latency_ms INTEGER NOT NULL DEFAULT 0,
 	client_ip TEXT NOT NULL DEFAULT '',
+	remote_addr TEXT NOT NULL DEFAULT '',
+	xff TEXT NOT NULL DEFAULT '',
+	ip_version TEXT NOT NULL DEFAULT '',
+	network_scope TEXT NOT NULL DEFAULT '',
+	ip_country TEXT NOT NULL DEFAULT '',
+	ip_country_code TEXT NOT NULL DEFAULT '',
+	ip_region TEXT NOT NULL DEFAULT '',
+	ip_city TEXT NOT NULL DEFAULT '',
+	ip_isp TEXT NOT NULL DEFAULT '',
+	ip_asn TEXT NOT NULL DEFAULT '',
 	is_lan INTEGER NOT NULL DEFAULT 0,
 	username TEXT NOT NULL DEFAULT '',
+	auth_type TEXT NOT NULL DEFAULT 'none',
 	referer TEXT NOT NULL DEFAULT '',
+	referer_host TEXT NOT NULL DEFAULT '',
+	origin TEXT NOT NULL DEFAULT '',
 	user_agent TEXT NOT NULL DEFAULT '',
+	content_type TEXT NOT NULL DEFAULT '',
+	request_id TEXT NOT NULL DEFAULT '',
 	upstream_addr TEXT NOT NULL DEFAULT '',
+	risk_level TEXT NOT NULL DEFAULT 'none',
+	security_flags TEXT NOT NULL DEFAULT '',
 	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_access_logs_created_at ON access_logs(created_at DESC);
@@ -312,6 +337,23 @@ CREATE INDEX IF NOT EXISTS idx_access_logs_source_created ON access_logs(source,
 CREATE INDEX IF NOT EXISTS idx_access_logs_status ON access_logs(status_code);
 CREATE INDEX IF NOT EXISTS idx_access_logs_client_ip ON access_logs(client_ip);
 CREATE INDEX IF NOT EXISTS idx_access_logs_host ON access_logs(host);
+
+CREATE TABLE IF NOT EXISTS ip_geo_cache (
+	ip TEXT PRIMARY KEY,
+	country TEXT NOT NULL DEFAULT '',
+	country_code TEXT NOT NULL DEFAULT '',
+	region TEXT NOT NULL DEFAULT '',
+	city TEXT NOT NULL DEFAULT '',
+	isp TEXT NOT NULL DEFAULT '',
+	org TEXT NOT NULL DEFAULT '',
+	asn TEXT NOT NULL DEFAULT '',
+	timezone TEXT NOT NULL DEFAULT '',
+	source TEXT NOT NULL DEFAULT '',
+	lookup_ok INTEGER NOT NULL DEFAULT 0,
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	expires_at DATETIME NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ip_geo_cache_expires ON ip_geo_cache(expires_at);
 
 CREATE TABLE IF NOT EXISTS access_log_cursors (
 	file_path TEXT PRIMARY KEY,
@@ -427,6 +469,51 @@ CREATE INDEX IF NOT EXISTS idx_banned_ips_updated ON banned_ips(updated_at DESC)
 	} {
 		if err := s.ensureColumn(ctx, "system_settings", col.name, col.def); err != nil {
 			return fmt.Errorf("升级 system_settings 表 %s 字段失败: %w", col.name, err)
+		}
+	}
+
+	// 平滑升级已有 access_logs 表结构（必须在为新增列建索引前执行）
+	for _, col := range []struct {
+		name string
+		def  string
+	}{
+		{"scheme", "TEXT NOT NULL DEFAULT ''"},
+		{"server_port", "INTEGER NOT NULL DEFAULT 0"},
+		{"protocol", "TEXT NOT NULL DEFAULT ''"},
+		{"tls_version", "TEXT NOT NULL DEFAULT ''"},
+		{"query_string", "TEXT NOT NULL DEFAULT ''"},
+		{"request_length", "INTEGER NOT NULL DEFAULT 0"},
+		{"upstream_status", "TEXT NOT NULL DEFAULT ''"},
+		{"upstream_latency_ms", "INTEGER NOT NULL DEFAULT 0"},
+		{"remote_addr", "TEXT NOT NULL DEFAULT ''"},
+		{"xff", "TEXT NOT NULL DEFAULT ''"},
+		{"ip_version", "TEXT NOT NULL DEFAULT ''"},
+		{"network_scope", "TEXT NOT NULL DEFAULT ''"},
+		{"ip_country", "TEXT NOT NULL DEFAULT ''"},
+		{"ip_country_code", "TEXT NOT NULL DEFAULT ''"},
+		{"ip_region", "TEXT NOT NULL DEFAULT ''"},
+		{"ip_city", "TEXT NOT NULL DEFAULT ''"},
+		{"ip_isp", "TEXT NOT NULL DEFAULT ''"},
+		{"ip_asn", "TEXT NOT NULL DEFAULT ''"},
+		{"auth_type", "TEXT NOT NULL DEFAULT 'none'"},
+		{"referer_host", "TEXT NOT NULL DEFAULT ''"},
+		{"origin", "TEXT NOT NULL DEFAULT ''"},
+		{"content_type", "TEXT NOT NULL DEFAULT ''"},
+		{"request_id", "TEXT NOT NULL DEFAULT ''"},
+		{"risk_level", "TEXT NOT NULL DEFAULT 'none'"},
+		{"security_flags", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := s.ensureColumn(ctx, "access_logs", col.name, col.def); err != nil {
+			return fmt.Errorf("升级 access_logs 表 %s 字段失败: %w", col.name, err)
+		}
+	}
+	for _, idxDDL := range []string{
+		`CREATE INDEX IF NOT EXISTS idx_access_logs_risk_level ON access_logs(risk_level, created_at DESC);`,
+		`CREATE INDEX IF NOT EXISTS idx_access_logs_ip_country ON access_logs(ip_country_code, created_at DESC);`,
+		`CREATE INDEX IF NOT EXISTS idx_access_logs_referer_host ON access_logs(referer_host, created_at DESC);`,
+	} {
+		if _, err := s.db.ExecContext(ctx, idxDDL); err != nil {
+			return fmt.Errorf("创建 access_logs 扩展索引失败: %w", err)
 		}
 	}
 

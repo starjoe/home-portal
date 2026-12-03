@@ -60,17 +60,26 @@ func (h *AccessLogHandler) List(c *gin.Context) {
 	}
 	_, since := resolveRangeSince(c.Query("range"))
 
+	refererFilter := strings.TrimSpace(c.Query("referer"))
+	if refererFilter == "" {
+		refererFilter = strings.TrimSpace(c.Query("reff"))
+	}
+
 	filter := store.AccessLogQueryFilter{
-		Source:      c.Query("source"),
-		StatusClass: c.Query("status_class"),
-		Method:      c.Query("method"),
-		Network:     c.Query("network"),
-		Host:        c.Query("host"),
-		ClientIP:    c.Query("client_ip"),
-		Keyword:     c.Query("keyword"),
-		Since:       since,
-		Page:        page,
-		PageSize:    pageSize,
+		Source:       c.Query("source"),
+		StatusClass:  c.Query("status_class"),
+		Method:       c.Query("method"),
+		Network:      c.Query("network"),
+		Host:         c.Query("host"),
+		ClientIP:     c.Query("client_ip"),
+		RiskLevel:    c.Query("risk_level"),
+		Referer:      refererFilter,
+		Country:      c.Query("country"),
+		SecurityFlag: c.Query("security_flag"),
+		Keyword:      c.Query("keyword"),
+		Since:        since,
+		Page:         page,
+		PageSize:     pageSize,
 	}
 
 	logs, total, err := h.store.QueryAccessLogs(ctx, filter)
@@ -123,6 +132,7 @@ func (h *AccessLogHandler) Analytics(c *gin.Context) {
 		"range":            res.Range,
 		"summary":          res.Summary,
 		"status_breakdown": res.StatusBreakdown,
+		"risk_breakdown":   res.RiskBreakdown,
 		"method_breakdown": res.MethodBreakdown,
 		"timeline":         res.Timeline,
 		"nginx_log_active": nginxActive,

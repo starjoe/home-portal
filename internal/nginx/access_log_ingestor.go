@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"homelab-portal/internal/config"
+	"homelab-portal/internal/ipinfo"
 	"homelab-portal/internal/middleware"
 	"homelab-portal/internal/models"
 	"homelab-portal/internal/store"
@@ -27,32 +28,56 @@ const (
 	ingestorBatchSize    = 500
 )
 
-var combinedLogPattern = regexp.MustCompile(`^(\S+) \S+ (\S+) \[([^\]]+)\] "([A-Z]+) ([^"\s]+)(?: [^"]*)?" (\d{3}) (\d+|-) "([^"]*)" "([^"]*)"`)
+var combinedLogPattern = regexp.MustCompile(`^(\S+) \S+ (\S+) \[([^\]]+)\] "([A-Z]+) ([^"\s]+)(?: ([^"]*))?" (\d{3}) (\d+|-) "([^"]*)" "([^"]*)"`)
 
 type nginxJSONLine struct {
-	Time         string  `json:"time"`
-	RemoteAddr   string  `json:"remote_addr"`
-	XFF          string  `json:"xff"`
-	CFIP         string  `json:"cf_ip"`
-	Host         string  `json:"host"`
-	ServerPort   int     `json:"server_port"`
-	Method       string  `json:"method"`
-	URI          string  `json:"uri"`
-	Status       int     `json:"status"`
-	BytesSent    int64   `json:"bytes_sent"`
-	RequestTime  float64 `json:"request_time"`
-	UpstreamAddr string  `json:"upstream_addr"`
-	Referer      string  `json:"referer"`
-	UserAgent    string  `json:"user_agent"`
+	Time           string  `json:"time"`
+	RemoteAddr     string  `json:"remote_addr"`
+	XFF            string  `json:"xff"`
+	CFIP           string  `json:"cf_ip"`
+	CFCountry      string  `json:"cf_country"`
+	Host           string  `json:"host"`
+	Scheme         string  `json:"scheme"`
+	ServerPort     int     `json:"server_port"`
+	Method         string  `json:"method"`
+	URI            string  `json:"uri"`
+	Args           string  `json:"args"`
+	Protocol       string  `json:"protocol"`
+	TLSVersion     string  `json:"tls_version"`
+	Status         int     `json:"status"`
+	RequestLength  int64   `json:"request_length"`
+	BytesSent      int64   `json:"bytes_sent"`
+	RequestTime    float64 `json:"request_time"`
+	UpstreamStatus string  `json:"upstream_status"`
+	UpstreamTime   string  `json:"upstream_time"`
+	UpstreamAddr   string  `json:"upstream_addr"`
+	Referer        string  `json:"referer"`
+	Origin         string  `json:"origin"`
+	ContentType    string  `json:"content_type"`
+	RequestID      string  `json:"request_id"`
+	AuthType       string  `json:"auth_type"`
+	HasCookie      string  `json:"has_cookie"`
+	UserAgent      string  `json:"user_agent"`
 }
 
 // AccessLogIngestor 增量解析 Nginx 结构化访问日志并入库
 type AccessLogIngestor struct {
 	store      *store.Store
 	cfg        *config.Config
+	enricher   *ipinfo.Enricher
 	mu         sync.Mutex
 	lastRun    time.Time
 	onIngested func(ctx context.Context, entries []models.AccessLog)
+}
+
+// SetIPEnricher 配置公网访客 IP 归属地异步补全器
+func (ing *AccessLogIngestor) SetIPEnricher(e *ipinfo.Enricher) {
+	if ing == nil {
+		return
+	}
+	ing.mu.Lock()
+	ing.enricher = e
+	ing.mu.Unlock()
 }
 
 // SetOnIngested 设置增量日志批量落库后的回调（如自动拉黑分析引擎）
@@ -162,6 +187,11 @@ func (ing *AccessLogIngestor) IngestOnce(ctx context.Context) (int, error) {
 		if len(batch) == 0 {
 			return nil
 		}
+		if ing.enricher != nil {
+			for i := range batch {
+				ing.enricher.EnrichEntry(ctx, &batch[i])
+			}
+		}
 		if err := ing.store.BatchInsertAccessLogs(ctx, batch); err != nil {
 			return err
 		}
@@ -236,23 +266,78 @@ func (ing *AccessLogIngestor) parseLine(line, allowCSV string, trustedProxies []
 				ts = time.Now().UTC()
 			}
 			host := middleware.NormalizeLogHost(raw.Host)
-			pathOnly := stripQuery(raw.URI)
-			clientIP := resolveIngestClientIP(raw.RemoteAddr, raw.CFIP, raw.XFF, trustedProxies)
+			pathOnly, rawQuery := splitURIPathAndQuery(raw.URI)
+			if rawQuery == "" {
+				rawQuery = strings.TrimSpace(raw.Args)
+			}
+			sanitizedQuery := ipinfo.SanitizeQueryString(rawQuery, 512)
+			remoteAddr := strings.TrimSpace(raw.RemoteAddr)
+			clientIP, trustedHop := resolveIngestClientIP(remoteAddr, raw.CFIP, raw.XFF, trustedProxies)
 			isLAN := middleware.IsIPInCIDRCSV(clientIP, allowCSV)
-			entry := models.AccessLog{
+			ipVersion, networkScope := ipinfo.ClassifyIP(clientIP, isLAN)
+			referer := truncateIngestStr(raw.Referer, 512)
+			refererHost := ipinfo.ExtractRefererHost(referer)
+			method := strings.ToUpper(strings.TrimSpace(raw.Method))
+			protocol := truncateIngestStr(raw.Protocol, 32)
+			ua := truncateIngestStr(raw.UserAgent, 256)
+			upstreamAddr := truncateIngestStr(raw.UpstreamAddr, 128)
+			authType := normalizeNginxAuthType(raw.AuthType, raw.HasCookie)
+			riskLevel, secFlags := ipinfo.AnalyzeSecurity(ipinfo.SecurityInput{
 				Source:       models.AccessLogSourceNginx,
-				Host:         host,
-				Method:       strings.ToUpper(raw.Method),
+				Method:       method,
 				Path:         pathOnly,
+				QueryString:  rawQuery,
+				Protocol:     protocol,
 				StatusCode:   raw.Status,
-				BytesSent:    raw.BytesSent,
-				LatencyMs:    int64(math.Round(raw.RequestTime * 1000)),
 				ClientIP:     clientIP,
+				RemoteAddr:   remoteAddr,
+				XFF:          strings.TrimSpace(raw.XFF),
+				CFIP:         strings.TrimSpace(raw.CFIP),
+				UserAgent:    ua,
+				UpstreamAddr: upstreamAddr,
 				IsLAN:        isLAN,
-				Referer:      truncateIngestStr(raw.Referer, 256),
-				UserAgent:    truncateIngestStr(raw.UserAgent, 256),
-				UpstreamAddr: truncateIngestStr(raw.UpstreamAddr, 128),
-				CreatedAt:    ts.UTC(),
+				TrustedProxy: trustedHop,
+			})
+
+			cfCountry := ""
+			if trustedHop {
+				cfCountry = ipinfo.NormalizeCountryCode(raw.CFCountry)
+			}
+
+			entry := models.AccessLog{
+				Source:            models.AccessLogSourceNginx,
+				Host:              host,
+				Scheme:            strings.ToLower(truncateIngestStr(raw.Scheme, 16)),
+				ServerPort:        raw.ServerPort,
+				Method:            method,
+				Path:              pathOnly,
+				QueryString:       sanitizedQuery,
+				Protocol:          protocol,
+				TLSVersion:        truncateIngestStr(raw.TLSVersion, 32),
+				StatusCode:        raw.Status,
+				RequestLength:     raw.RequestLength,
+				BytesSent:         raw.BytesSent,
+				LatencyMs:         int64(math.Round(raw.RequestTime * 1000)),
+				UpstreamStatus:    truncateIngestStr(raw.UpstreamStatus, 64),
+				UpstreamLatencyMs: parseNginxUpstreamTimeMs(raw.UpstreamTime),
+				ClientIP:          clientIP,
+				RemoteAddr:        remoteAddr,
+				XFF:               truncateIngestStr(raw.XFF, 256),
+				IPVersion:         ipVersion,
+				NetworkScope:      networkScope,
+				IPCountryCode:     cfCountry,
+				IsLAN:             isLAN,
+				AuthType:          authType,
+				Referer:           referer,
+				RefererHost:       refererHost,
+				Origin:            truncateIngestStr(raw.Origin, 256),
+				UserAgent:         ua,
+				ContentType:       truncateIngestStr(raw.ContentType, 128),
+				RequestID:         truncateIngestStr(raw.RequestID, 64),
+				UpstreamAddr:      upstreamAddr,
+				RiskLevel:         riskLevel,
+				SecurityFlags:     secFlags,
+				CreatedAt:         ts.UTC(),
 			}
 			if svc, ok := matchServiceByHost(svcByHost, host); ok {
 				entry.ServiceID = svc.ID
@@ -263,31 +348,90 @@ func (ing *AccessLogIngestor) parseLine(line, allowCSV string, trustedProxies []
 	}
 
 	m := combinedLogPattern.FindStringSubmatch(line)
-	if len(m) != 10 {
+	if len(m) != 11 {
 		return models.AccessLog{}, false
 	}
 	ts, err := time.Parse("02/Jan/2006:15:04:05 -0700", m[3])
 	if err != nil {
 		ts = time.Now().UTC()
 	}
-	status, _ := strconv.Atoi(m[6])
+	status, _ := strconv.Atoi(m[7])
 	var bytesSent int64
-	if m[7] != "-" {
-		bytesSent, _ = strconv.ParseInt(m[7], 10, 64)
+	if m[8] != "-" {
+		bytesSent, _ = strconv.ParseInt(m[8], 10, 64)
 	}
-	clientIP := resolveIngestClientIP(m[1], "", "", trustedProxies)
+	remoteAddr := strings.TrimSpace(m[1])
+	clientIP, trustedHop := resolveIngestClientIP(remoteAddr, "", "", trustedProxies)
+	isLAN := middleware.IsIPInCIDRCSV(clientIP, allowCSV)
+	ipVersion, networkScope := ipinfo.ClassifyIP(clientIP, isLAN)
+	method := strings.ToUpper(strings.TrimSpace(m[4]))
+	pathOnly, rawQuery := splitURIPathAndQuery(m[5])
+	protocol := truncateIngestStr(m[6], 32)
+	referer := truncateIngestStr(m[9], 512)
+	ua := truncateIngestStr(m[10], 256)
+	riskLevel, secFlags := ipinfo.AnalyzeSecurity(ipinfo.SecurityInput{
+		Source:       models.AccessLogSourceNginx,
+		Method:       method,
+		Path:         pathOnly,
+		QueryString:  rawQuery,
+		Protocol:     protocol,
+		StatusCode:   status,
+		ClientIP:     clientIP,
+		RemoteAddr:   remoteAddr,
+		UserAgent:    ua,
+		IsLAN:        isLAN,
+		TrustedProxy: trustedHop,
+	})
 	return models.AccessLog{
-		Source:     models.AccessLogSourceNginx,
-		Method:     strings.ToUpper(m[4]),
-		Path:       stripQuery(m[5]),
-		StatusCode: status,
-		BytesSent:  bytesSent,
-		ClientIP:   clientIP,
-		IsLAN:      middleware.IsIPInCIDRCSV(clientIP, allowCSV),
-		Referer:    truncateIngestStr(m[8], 256),
-		UserAgent:  truncateIngestStr(m[9], 256),
-		CreatedAt:  ts.UTC(),
+		Source:        models.AccessLogSourceNginx,
+		Method:        method,
+		Path:          pathOnly,
+		QueryString:   ipinfo.SanitizeQueryString(rawQuery, 512),
+		Protocol:      protocol,
+		StatusCode:    status,
+		BytesSent:     bytesSent,
+		ClientIP:      clientIP,
+		RemoteAddr:    remoteAddr,
+		IPVersion:     ipVersion,
+		NetworkScope:  networkScope,
+		IsLAN:         isLAN,
+		AuthType:      "none",
+		Referer:       referer,
+		RefererHost:   ipinfo.ExtractRefererHost(referer),
+		UserAgent:     ua,
+		RiskLevel:     riskLevel,
+		SecurityFlags: secFlags,
+		CreatedAt:     ts.UTC(),
 	}, true
+}
+
+func normalizeNginxAuthType(authType, hasCookie string) string {
+	switch strings.ToLower(strings.TrimSpace(authType)) {
+	case "bearer", "basic", "other":
+		return strings.ToLower(strings.TrimSpace(authType))
+	}
+	if strings.TrimSpace(hasCookie) == "1" || strings.EqualFold(strings.TrimSpace(hasCookie), "true") {
+		return "cookie"
+	}
+	return "none"
+}
+
+func parseNginxUpstreamTimeMs(raw string) int64 {
+	s := strings.TrimSpace(raw)
+	if s == "" || s == "-" {
+		return 0
+	}
+	var totalSec float64
+	for _, part := range strings.Split(s, ",") {
+		p := strings.TrimSpace(part)
+		if p == "" || p == "-" {
+			continue
+		}
+		if v, err := strconv.ParseFloat(p, 64); err == nil && v >= 0 {
+			totalSec += v
+		}
+	}
+	return int64(math.Round(totalSec * 1000))
 }
 
 func matchServiceByHost(svcByHost map[string]models.Service, host string) (models.Service, bool) {
@@ -305,17 +449,18 @@ func matchServiceByHost(svcByHost map[string]models.Service, host string) (model
 	return models.Service{}, false
 }
 
-func stripQuery(uri string) string {
+func splitURIPathAndQuery(uri string) (string, string) {
 	if uri == "" {
-		return "/"
+		return "/", ""
 	}
 	if idx := strings.IndexByte(uri, '?'); idx >= 0 {
-		uri = uri[:idx]
+		p := uri[:idx]
+		if p == "" {
+			p = "/"
+		}
+		return p, uri[idx+1:]
 	}
-	if uri == "" {
-		return "/"
-	}
-	return uri
+	return uri, ""
 }
 
 func buildTrustedProxySet(entries []string) []netip.Prefix {
@@ -355,19 +500,19 @@ func isTrustedProxyAddr(ipStr string, trusted []netip.Prefix) bool {
 	return false
 }
 
-func resolveIngestClientIP(remoteAddr, cfIP, xff string, trusted []netip.Prefix) string {
+func resolveIngestClientIP(remoteAddr, cfIP, xff string, trusted []netip.Prefix) (string, bool) {
 	base := strings.TrimSpace(remoteAddr)
 	fromCloudflare := middleware.IsCloudflareIP(base)
 	fromTrusted := isTrustedProxyAddr(base, trusted)
 	if !fromCloudflare && !fromTrusted {
-		return base
+		return base, false
 	}
 
 	if cfIP != "" {
 		if addr, err := netip.ParseAddr(strings.TrimSpace(cfIP)); err == nil {
 			addr = addr.Unmap()
 			if isPublicUnicastAddr(addr) {
-				return addr.String()
+				return addr.String(), true
 			}
 		}
 	}
@@ -386,11 +531,11 @@ func resolveIngestClientIP(remoteAddr, cfIP, xff string, trusted []netip.Prefix)
 			if fromCloudflare && !isPublicUnicastAddr(addr) {
 				break
 			}
-			return addr.String()
+			return addr.String(), true
 		}
 	}
 
-	return base
+	return base, true
 }
 
 func isPublicUnicastAddr(addr netip.Addr) bool {
